@@ -16600,7 +16600,16 @@ async function runGeneration(){
             return;
         }
         if(isApiLikeEngine(settings.engine) && settings.apiKind === 'video'){
-            const outVideos = await runApiVideoGeneration(prompt, refs);
+            const outVideos = await runApiVideoGeneration(prompt, refs, settings, true);
+            if(outVideos.video_task){
+                const task = outVideos.video_task;
+                pendingNode.pendingTasks = [{taskId:task.task_id, recoverTaskId:task.task_id,
+                    providerId:task.provider_id, kind:'video', failed:true, error:'已提交，等待视频结果'}];
+                settings = previousSettings;
+                scheduleSave();
+                await querySmartImageTaskNow(pendingNode.id, task.task_id, true);
+                return;
+            }
             if(!outVideos.length) throw new Error(tr('smart.errNoOutVideos'));
             finalizePendingNode(pendingNode, outVideos, pendingMeta, 'video');
             if(sourceVisualState) restoreSourceVisualState(node, sourceVisualState);
@@ -16800,7 +16809,7 @@ function smartDetailedError(message, details={}){
 }
 
 
-async function runApiVideoGeneration(prompt, refs, runSettings=settings){
+async function runApiVideoGeneration(prompt, refs, runSettings=settings, returnTaskId=false){
     requireSmartPlatform({...runSettings, apiKind:'video'});
     if(!runSettings.videoModel) throw new Error(tr('smart.errNoVideoModel'));
     try {
@@ -16840,6 +16849,7 @@ async function runApiVideoGeneration(prompt, refs, runSettings=settings){
         if(mismatchedAsset) toast('部分认证素材属于其它平台，已回退为普通素材。切换到对应平台的视频接口才能用 asset:// 认证地址。');
         const payload = {
             prompt,
+            return_task_id:returnTaskId && !isSmartH3Video(runSettings),
             provider_id: runSettings.videoProvider || 'comfly',
             model: runSettings.videoModel || 'veo3-fast',
             duration,
@@ -16865,6 +16875,7 @@ async function runApiVideoGeneration(prompt, refs, runSettings=settings){
             headers:{'Content-Type':'application/json'},
             body:JSON.stringify(payload)
         }).then(async r => { if(!r.ok) throw new Error(await smartResponseErrorMessage(r, tr('smart.errRunFailed'))); return r.json(); });
+        if(result.video_task) return result;
         if(result && result.jimeng_pending) throw new JimengPendingSignal({submitId:result.submit_id, kind:result.kind || 'video', queueInfo:result.queue_info, message:result.message});
         if(MiniMaxVideo.profile(result.request_summary?.model)){
             if(result.warnings?.length) toast(result.warnings.join('；'));
@@ -17405,7 +17416,7 @@ async function fetchImageTaskQuery(providerId, taskId){
         return r.json();
     });
 }
-async function querySmartImageTaskNow(nodeId, localTaskId){
+async function querySmartImageTaskNow(nodeId, localTaskId, wait=false){
     const node = nodes.find(n => n.id === nodeId);
     if(!node) return;
     const task = smartPendingTasks(node).find(item => item.taskId === localTaskId) || smartRecoverableImageTask(node);
@@ -17415,11 +17426,18 @@ async function querySmartImageTaskNow(nodeId, localTaskId){
         toast('没有任务 ID，无法查询');
         return;
     }
-    task.querying = true;
+    if(task.kind === 'video') Object.defineProperty(task, 'querying', {value:true, writable:true, configurable:true});
+    else task.querying = true;
     task.recoverTaskId = recoverTaskId;
     render();
     try {
-        const data = await fetchImageTaskQuery(providerIdForSmartTask(node, task), recoverTaskId);
+        const providerId = providerIdForSmartTask(node, task);
+        const data = task.kind === 'video'
+            ? await fetch('/api/canvas-video-task-query', {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({provider_id:providerId, task_id:recoverTaskId, wait})
+            }).then(async r => { if(!r.ok) throw new Error(await smartResponseErrorMessage(r, '查询失败')); return r.json(); })
+            : await fetchImageTaskQuery(providerId, recoverTaskId);
         if(data.status === 'succeeded'){
             task.failed = false;
             task.querying = false;
@@ -17569,7 +17587,7 @@ async function resumeSmartPendingNode(node, logContext={}){
     render();
     const failures = [];
     await Promise.all(tasks.map(async task => {
-        if(task.failed && task.recoverTaskId && !isTerminalSmartImageTaskFailure(task.error)) return;
+        if(task.kind === 'video' || (task.failed && task.recoverTaskId && !isTerminalSmartImageTaskFailure(task.error))) return;
         try {
             const result = await pollSmartCanvasTask(task.taskId);
             finalizeSmartPendingTask(node, task.taskId, resultMediaUrls(result?.image_items?.length ? result.image_items : (result?.images?.length ? result.images : result)), task.kind || 'image');
@@ -19456,3 +19474,26 @@ window.smartAgentCanvas = Object.freeze({
         return ()=>clearInterval(timer);
     }
 });
+
+async function recoverApimartVideoById(){
+    const providers = videoApiProviders().filter(p => isApimartProviderId(p.id));
+    if(!providers.length){ alert('请先配置 APIMart 视频服务商'); return; }
+    const taskId = (window.prompt('请输入 APIMart 视频任务 ID') || '').trim();
+    if(!taskId) return;
+    if(!/^task_[A-Za-z0-9]{8,100}$/.test(taskId)){ alert('任务 ID 格式不正确'); return; }
+    const selection = providers.length === 1 ? '1' : window.prompt('选择提交任务时使用的服务商编号：\n' +
+        providers.map((p,i) => (i+1) + '. ' + (p.name || p.id)).join('\n'), '1');
+    const provider = providers[Number(selection)-1];
+    if(!provider) return;
+
+    const source = nodes.find(n => n.id === selectedId);
+    const node = {id:uid('smart'), type:'smart-image', x:source ? source.x+360 : 0, y:source?.y || 0,
+        title:'Video', outputKind:'video', images:[], pending:1, pendingTasks:[{
+            taskId, recoverTaskId:taskId, providerId:provider.id, kind:'video', failed:true, error:'等待查询'
+        }]};
+    nodes.push(node);
+    selectedId = node.id;
+    render();
+    scheduleSave();
+    await querySmartImageTaskNow(node.id, taskId);
+}

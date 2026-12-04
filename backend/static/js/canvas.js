@@ -6882,7 +6882,7 @@ function renderPendingOutput(pending){
                 <div class="output-recover-title">${retrying ? '重试中' : loopLabel}</div>
                 <div style="display:flex;align-items:center;gap:6px;min-width:0;margin:3px 0">${sourcePreview}<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeAttr(sourceName)}">${escapeHtml(sourceName)}</span></div>
                 <div class="output-recover-sub" title="${escapeAttr(msg)}">${sub}</div>
-                <div style="display:flex;gap:5px;justify-content:center"><button class="output-recover-query" type="button" ${taskId && !querying && !retrying ? '' : 'disabled'}>${querying ? '查询中...' : '查询结果'}</button><button class="output-failed-retry" type="button" ${retrying ? 'disabled' : ''}>${retrying ? '重试中...' : '重试这一张'}</button></div>
+                <div style="display:flex;gap:5px;justify-content:center"><button class="output-recover-query" type="button" ${taskId && !querying && !retrying ? '' : 'disabled'}>${querying ? '查询中...' : '查询结果'}</button>${pending.kind === 'video' ? '' : `<button class="output-failed-retry" type="button" ${retrying ? 'disabled' : ''}>${retrying ? '重试中...' : '重试这一张'}</button>`}</div>
             </div>
             <button class="output-del" title="${tr('common.delete')}">×</button>
         </div>`;
@@ -10655,6 +10655,7 @@ async function runVideoNode(nodeId, opts={}){
             method:'POST',
             headers:{'Content-Type':'application/json'},
             body:JSON.stringify({
+                return_task_id:!opts.cascade && !MiniMaxVideo.profile(node.model),
                 prompt,
                 provider_id:resolveVideoProviderId(node.apiProvider || 'comfly'),
                 model:node.model || 'veo3-fast',
@@ -10677,6 +10678,15 @@ async function runVideoNode(nodeId, opts={}){
                 ,...(flash ? {...SeedanceFlashOptions.payload(node),omni_reference_task_type:node.videoFlashMode || 'auto'} : {})
             })
         }, {cascadeTargetId}).then(async r => { if(!r.ok) throw new Error(await responseErrorMessage(r, tr('canvas.videoFailed'))); return r.json(); });
+        if(result.video_task && out){
+            const pending = pendingById(out, pendingId);
+            if(!pending) return;
+            Object.assign(pending, {failed:true, kind:'video', recoverTaskId:result.video_task.task_id,
+                providerId:result.video_task.provider_id, error:'已提交，等待视频结果'});
+            scheduleSave();
+            await queryRecoverPendingOutput(pendingId, true);
+            return;
+        }
         const meta = collectRunMeta(out, pendingId);
         if(out) out._pending = (out._pending || []).filter(p => p.id !== pendingId);
         let h3VideoIndex = 0;
@@ -11895,7 +11905,7 @@ function completeRecoverPendingOutput(out, pending, result){
     refreshRunNodes(gen, out);
     scheduleSave();
 }
-async function queryRecoverPendingOutput(pendingId){
+async function queryRecoverPendingOutput(pendingId, wait=false){
     const out = findOutputByPendingId(pendingId);
     const pending = pendingById(out, pendingId);
     if(!out || !pending || pending.querying) return;
@@ -11904,14 +11914,15 @@ async function queryRecoverPendingOutput(pendingId){
         showErrorModal('没有任务 ID，无法查询结果', tr('canvas.apiFailed'));
         return;
     }
-    pending.querying = true;
+    if(pending.kind === 'video') Object.defineProperty(pending, 'querying', {value:true, writable:true, configurable:true});
+    else pending.querying = true;
     pending.recoverTaskId = taskId;
     refreshNodes([out.id]);
     try {
-        const res = await fetch('/api/image-task-query', {
+        const res = await fetch(pending.kind === 'video' ? '/api/canvas-video-task-query' : '/api/image-task-query', {
             method:'POST',
             headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({provider_id:providerIdForPending(pending), task_id:taskId})
+            body:JSON.stringify({provider_id:providerIdForPending(pending), task_id:taskId, wait})
         });
         if(!res.ok) throw new Error(await responseErrorMessage(res, '查询失败'));
         const data = await res.json();
@@ -14594,3 +14605,25 @@ window.onload = async () => {
     }
 };
 
+
+async function recoverApimartVideoById(){
+    const providers = videoApiProviders().filter(p => isApimartProviderId(p.id));
+    if(!providers.length){ alert('请先配置 APIMart 视频服务商'); return; }
+    const taskId = (window.prompt('请输入 APIMart 视频任务 ID') || '').trim();
+    if(!taskId) return;
+    if(!/^task_[A-Za-z0-9]{8,100}$/.test(taskId)){ alert('任务 ID 格式不正确'); return; }
+    const selection = providers.length === 1 ? '1' : window.prompt('选择提交任务时使用的服务商编号：\n' +
+        providers.map((p,i) => (i+1) + '. ' + (p.name || p.id)).join('\n'), '1');
+    const provider = providers[Number(selection)-1];
+    if(!provider) return;
+
+    if(!ensureCanvas()) return;
+    const point = defaultPoint(0, 0);
+    const pendingId = uid('p');
+    const out = {id:uid('out'), type:'output', x:point.x, y:point.y, images:[], _pending:[{
+        id:pendingId, kind:'video', failed:true, recoverTaskId:taskId, providerId:provider.id, error:'等待查询'
+    }]};
+    addNode(out);
+    scheduleSave();
+    await queryRecoverPendingOutput(pendingId);
+}

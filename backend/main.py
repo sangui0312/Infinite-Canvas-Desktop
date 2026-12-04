@@ -1971,6 +1971,7 @@ CANVAS_TASKS: Dict[str, Dict[str, Any]] = {}
 CANVAS_TASK_LOCK = Lock()
 
 class CanvasVideoRequest(BaseModel):
+    return_task_id: bool = False
     prompt: str = Field(min_length=1, max_length=max(7000, VIDEO_PROMPT_MAX_LENGTH))
     provider_id: str = "comfly"
     model: str = "veo3-fast"
@@ -13759,6 +13760,42 @@ async def minimax_h3_context_ir_enhance(
         raise HTTPException(status_code=502, detail=f"MiniMax-H3 Context-IR 任务完成但没有返回增强提示词：{result}")
     return enhanced
 
+class CanvasVideoTaskQuery(BaseModel):
+    provider_id: str
+    task_id: str
+    wait: bool = False
+
+
+@app.post("/api/canvas-video-task-query")
+async def canvas_video_task_query(payload: CanvasVideoTaskQuery):
+    provider = get_api_provider(payload.provider_id)
+    if not is_apimart_provider(provider) or not re.fullmatch(r"task_[A-Za-z0-9]{8,100}", payload.task_id):
+        raise HTTPException(400, "请输入有效的 APIMart 视频任务 ID")
+    base_url = video_api_root(provider)
+    if not base_url or not provider_env_key_value(provider["id"]):
+        raise HTTPException(400, "请检查 APIMart 的 API 设置")
+    try:
+        async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+            if payload.wait:
+                raw = await wait_for_video_task(client, provider, payload.task_id, '')
+            else:
+                url = video_task_url_candidates(provider, base_url, payload.task_id)[0]
+                response = await client.get(url, headers=api_headers(provider=provider))
+                response.raise_for_status()
+                raw = response.json()
+        task = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+        status = str(task.get("status") or task.get("task_status") or "").upper()
+        if status in VIDEO_TASK_FAILURE_STATUSES:
+            return {"status": "failed", "error": humanize_video_task_failure(task.get("error") or task.get("message") or status)}
+        urls = [url for url in video_output_urls(raw) if url not in seedance_flash_last_frame_urls(raw)]
+        if not urls:
+            return {"status": "pending", "message": "APIMart 任务尚未返回视频，请稍后继续查询"}
+        items = [{"url": await save_remote_video_to_output(url) or url, "kind": "video"} for url in urls]
+        return {"status": "succeeded", "images": items, "image_items": items}
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, video_transport_error_detail(exc, "轮询", payload.task_id, provider)) from exc
+
+
 @app.post('/api/canvas-video')
 async def canvas_video(payload: CanvasVideoRequest):
     provider = get_api_provider(payload.provider_id)
@@ -14094,6 +14131,8 @@ async def canvas_video(payload: CanvasVideoRequest):
             active_task_id = str(task_id or '')
             result = raw
             if task_id and (not video_output_urls(raw)):
+                if is_apimart and payload.return_task_id:
+                    return {"video_task": {"task_id": active_task_id, "provider_id": provider["id"]}}
                 video_phase = '轮询'
                 result = await wait_for_video_task(client, provider, task_id, submit_url)
             flash_frames = seedance_flash_last_frame_urls(result) if is_seedance_flash else []

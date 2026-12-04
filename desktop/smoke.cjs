@@ -40,7 +40,7 @@ async function run({ win, session, root, saveScript, updates, backend }) {
     return {path:info.path,visible:modal.open,text:modal.querySelector('#desktop-storage-path').textContent,actions:[...modal.querySelectorAll('button[data-action]')].map(b=>b.textContent)};
   })()`);
   assert.equal(storage.path, root); assert.equal(storage.text, root); assert.equal(storage.visible, true);
-  assert.deepEqual(storage.actions, ['打开文件夹','更改位置','恢复默认位置','关闭']);
+  assert.deepEqual(storage.actions, ['打开文件夹','更改位置','恢复默认位置','关闭','更改下载位置','恢复默认下载位置']);
   fs.writeFileSync(path.join(root,'data-storage.png'),(await win.webContents.capturePage()).toPNG());
   await execute(`document.querySelector('#desktop-storage-modal').close()`);
   currentStage = 'iframe-prompt';
