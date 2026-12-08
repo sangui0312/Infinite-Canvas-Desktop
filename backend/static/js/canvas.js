@@ -9833,7 +9833,6 @@ function renderVideoBody(node){
                 ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.enableUpsample ? 'active' : ''}" data-video-toggle="enableUpsample"><span class="check-dot"></span>${tr('canvas.videoUpsample')}</button>` : ''}
                 <button type="button" class="setting-check ${node.watermark ? 'active' : ''}" data-video-toggle="watermark"><span class="check-dot"></span>${tr('canvas.videoWatermark')}</button>
                 ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.cameraFixed ? 'active' : ''}" data-video-toggle="cameraFixed"><span class="check-dot"></span>${tr('canvas.videoCameraFixed')}</button>` : ''}
-        const watermarkButton=wrap.querySelector('[data-video-toggle="watermark"]');
             </div></details>
         </div>
         <div class="gen-run-row">
@@ -9858,6 +9857,7 @@ function renderVideoBody(node){
         durationSelect.min=flash ? 4 : profile ? profile.min : 1;
         durationSelect.max=flash ? 30 : profile ? profile.max : 60;
         aspectSelect.querySelector('option[value="9:21"]').disabled=Boolean(profile);
+        const watermarkButton=wrap.querySelector('[data-video-toggle="watermark"]');
         if(watermarkButton){
             watermarkButton.disabled=Boolean(profile?.model==='MiniMax-H3-Max' && node.resolution==='1080p');
             watermarkButton.title=watermarkButton.disabled ? '1080P 不支持水印；提交时省略该参数' : '';
