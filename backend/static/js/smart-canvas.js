@@ -348,7 +348,7 @@ let settings = {
     videoEnableUpsample:false,
     videoWatermark:false,
     videoCameraFixed:false,
-    videoGenerateAudio:false,
+    videoGenerateAudio:true,
     videoMultimodal:true,
     _videoMultimodalUserSet:false,
     videoUseFrameRoles:false,

@@ -1,6 +1,6 @@
 {
   "name": "infinite-canvas-desktop",
-  "version": "1.1.12",
+  "version": "1.1.13",
   "private": true,
   "description": "Independent Windows desktop app for Infinite Canvas",
   "author": "Infinite Canvas",
@@ -36,6 +36,7 @@
           "!**/__pycache__/**",
           "!**/*.pyc",
           "!**/*.pyo",
+          "!CLI/**",
           "!API/**",
           "!data/**",
           "!assets/**",
@@ -68,7 +69,6 @@
         "nsis"
       ],
       "artifactName": "InfiniteCanvas-Desktop-${version}-${arch}.${ext}",
-      "signAndEditExecutable": true,
       "signExecutable": false,
       "signAndEditExecutable": false,
       "icon": "desktop/icon.ico"

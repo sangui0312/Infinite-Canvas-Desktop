@@ -27,6 +27,8 @@ def main():
     for forbidden in FORBIDDEN_ROOT:
         if (payload / forbidden).exists():
             raise SystemExit('Private/generated path found in payload: ' + forbidden)
+    if (payload / 'CLI').exists():
+        raise SystemExit('Optional CLI installers must not be bundled')
     files = list(payload.rglob('*'))
     for file in files:
         if file.is_file() and (file.name == '.env' or '__pycache__' in file.parts or file.suffix in {'.pyc', '.pyo', '.log'}):

@@ -2706,7 +2706,7 @@ function addVideoNode(point){
         enableUpsample:false,
         watermark:false,
         cameraFixed:false,
-        generateAudio:false,
+        generateAudio:true,
         useFrameRoles:false,
         multimodal:false,
         returnLastFrame:false,
@@ -9791,7 +9791,6 @@ function renderVideoBody(node){
                 <select class="select-lite video-provider" style="flex:1">${videoProviderOptions(node.apiProvider)}</select>
                 <select class="select-lite video-model" style="flex:2">${videoModelOptions(node.model, node.apiProvider)}</select>
             </div>
-            ${isApimartSeedanceFlash(node.apiProvider,node.model) ? '<div class="gen-settings-row" style="flex-wrap:wrap">'+SeedanceFlashOptions.controls(node)+'</div>' : ''}
             ${isApimartSeedanceFlash(node.apiProvider,node.model) ? `<div class="gen-settings-row"><select class="select-lite video-flash-mode" title="视频编辑跟随源视频时长，按 30 秒预扣">${Object.entries({auto:'自动识别',reference:'参考生成',edit:'视频编辑',extend:'视频延长'}).map(([v,l])=>`<option value="${v}" ${(node.videoFlashMode || 'auto')===v?'selected':''}>${l}</option>`).join('')}</select><button type="button" class="setting-check ${(flashDefaults().modelDuration || node.videoDurationMode === 'model') ? 'active' : ''}" data-flash-model-duration title="按 30 秒预扣，完成后按实际用量结算">模型自动时长</button></div>` : ''}
             <div class="gen-settings-row">
                 <label class="field" style="flex:1">
@@ -9823,15 +9822,19 @@ function renderVideoBody(node){
                 </label>
             </div>
             <div class="gen-settings-row" style="flex-wrap:wrap">
-                <button type="button" class="setting-check ${node.enhancePrompt ? 'active' : ''}" data-video-toggle="enhancePrompt"><span class="check-dot"></span>${tr('canvas.videoEnhancePrompt')}</button>
-                ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.enableUpsample ? 'active' : ''}" data-video-toggle="enableUpsample"><span class="check-dot"></span>${tr('canvas.videoUpsample')}</button>` : ''}
-                <button type="button" class="setting-check ${node.watermark ? 'active' : ''}" data-video-toggle="watermark"><span class="check-dot"></span>${tr('canvas.videoWatermark')}</button>
-                ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.cameraFixed ? 'active' : ''}" data-video-toggle="cameraFixed"><span class="check-dot"></span>${tr('canvas.videoCameraFixed')}</button>` : ''}
                 ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.generateAudio ? 'active' : ''}" data-video-toggle="generateAudio"><span class="check-dot"></span>${tr('canvas.videoGenerateAudio')}</button>` : ''}
+                <button type="button" class="setting-check ${node.enhancePrompt ? 'active' : ''}" data-video-toggle="enhancePrompt"><span class="check-dot"></span>${tr('canvas.videoEnhancePrompt')}</button>
                 <button type="button" class="setting-check ${node.multimodal ? 'active' : ''}" data-video-toggle="multimodal"><span class="check-dot"></span>${tr('canvas.videoMultimodal')}</button>
                 <button type="button" class="setting-check ${node.useFrameRoles ? 'active' : ''}" data-video-toggle="useFrameRoles"><span class="check-dot"></span>${tr('canvas.videoFirstLastFrames')}</button>
                 ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.returnLastFrame ? 'active' : ''}" data-video-toggle="returnLastFrame"><span class="check-dot"></span>${tr('canvas.videoReturnLastFrame')}</button>` : ''}
             </div>
+            ${isApimartSeedanceFlash(node.apiProvider,node.model) ? '<div class="gen-settings-row" style="flex-wrap:wrap">'+SeedanceFlashOptions.controls(node)+'</div>' : ''}
+            <details class="video-extra-settings"><summary class="setting-check">更多参数</summary><div class="gen-settings-row">
+                ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.enableUpsample ? 'active' : ''}" data-video-toggle="enableUpsample"><span class="check-dot"></span>${tr('canvas.videoUpsample')}</button>` : ''}
+                <button type="button" class="setting-check ${node.watermark ? 'active' : ''}" data-video-toggle="watermark"><span class="check-dot"></span>${tr('canvas.videoWatermark')}</button>
+                ${!isCanvasH3Video(node) ? `<button type="button" class="setting-check ${node.cameraFixed ? 'active' : ''}" data-video-toggle="cameraFixed"><span class="check-dot"></span>${tr('canvas.videoCameraFixed')}</button>` : ''}
+        const watermarkButton=wrap.querySelector('[data-video-toggle="watermark"]');
+            </div></details>
         </div>
         <div class="gen-run-row">
             <button class="gen-btn ${node.running ? 'running' : ''}" ${node.running ? 'disabled' : ''}><i data-lucide="clapperboard" class="w-4 h-4"></i>${node.running ? tr('canvas.generating') : tr('canvas.videoGenerate')}</button>
@@ -9855,7 +9858,6 @@ function renderVideoBody(node){
         durationSelect.min=flash ? 4 : profile ? profile.min : 1;
         durationSelect.max=flash ? 30 : profile ? profile.max : 60;
         aspectSelect.querySelector('option[value="9:21"]').disabled=Boolean(profile);
-        const watermarkButton=wrap.querySelector('[data-video-toggle="watermark"]');
         if(watermarkButton){
             watermarkButton.disabled=Boolean(profile?.model==='MiniMax-H3-Max' && node.resolution==='1080p');
             watermarkButton.title=watermarkButton.disabled ? '1080P 不支持水印；提交时省略该参数' : '';

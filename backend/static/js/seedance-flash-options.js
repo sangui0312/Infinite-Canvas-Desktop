@@ -9,10 +9,10 @@ window.SeedanceFlashOptions = {
     },
     controls(s) {
         const seed = Number.isSafeInteger(s.videoFlashSeed) ? s.videoFlashSeed : '';
-        return `<label>输出格式 <select data-flash-field="videoFlashFormat"><option>mp4</option><option ${s.videoFlashFormat==='mov'?'selected':''}>mov</option></select></label>
-        <label><input type="checkbox" data-flash-field="videoFlashCheck" ${s.videoFlashCheck?'checked':''}>内容审核</label>
-        <label><input type="checkbox" data-flash-field="videoFlashSearch" ${s.videoFlashSearch?'checked':''}>联网搜索</label>
-        <label>随机种子 <input type="number" step="1" placeholder="随机" style="width:7em" data-flash-field="videoFlashSeed" value="${seed}"></label>`;
+        return `<label class="setting-check video-inline-field">输出格式 <select aria-label="输出格式" data-flash-field="videoFlashFormat"><option value="mp4">MP4</option><option value="mov" ${s.videoFlashFormat==='mov'?'selected':''}>MOV</option></select></label>
+        <label class="setting-check video-flash-check"><input type="checkbox" data-flash-field="videoFlashCheck" ${s.videoFlashCheck?'checked':''}><span class="check-dot" aria-hidden="true"></span>内容审核</label>
+        <label class="setting-check video-flash-check"><input type="checkbox" data-flash-field="videoFlashSearch" ${s.videoFlashSearch?'checked':''}><span class="check-dot" aria-hidden="true"></span>联网搜索</label>
+        <label class="setting-check video-inline-field">随机种子 <input type="number" step="1" placeholder="随机" data-flash-field="videoFlashSeed" value="${seed}"></label>`;
     },
     bind(root,s,save) {
         root.querySelectorAll('[data-flash-field]').forEach(input => {

@@ -1397,3 +1397,14 @@ html[data-studio-scale="off"].studio-scale-managed .toolbar.scale-expanded .tool
 .image-transform-status[data-state="error"]::before { content:'!'; font-weight:900; }
 @keyframes image-transform-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .image-transform-status[data-state="loading"]::before { animation:none; } }
+
+.video-extra-settings { margin-top:6px; }
+.video-extra-settings summary { width:max-content; }
+.video-extra-settings .gen-settings-row { margin-top:6px; }
+.video-inline-field select, .video-inline-field input { background:transparent; color:inherit; font:inherit; border:0; }
+.video-inline-field select option { background:var(--card-solid); color:var(--muted); }
+.video-inline-field input { width:8em; max-width:100%; }
+.video-flash-check input { position:absolute; opacity:0; width:1px; height:1px; }
+.video-flash-check:focus-within { outline:2px solid currentColor; outline-offset:2px; }
+.video-flash-check:has(input:checked) { background:var(--strong); border-color:var(--strong); color:var(--strong-text); }
+.video-flash-check input:checked + .check-dot::after { content:""; width:6px; height:6px; border-radius:2px; background:currentColor; }
