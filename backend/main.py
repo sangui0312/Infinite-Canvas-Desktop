@@ -14019,7 +14019,9 @@ async def canvas_video(payload: CanvasVideoRequest):
                         body['resolution'] = (payload.resolution or '480p').lower()
                         body['generate_audio'] = bool(payload.generate_audio)
                         body.update(watermark=payload.watermark, output_format=payload.output_format,
-                                    nsfw_check=payload.nsfw_check, web_search=payload.web_search)
+                                    nsfw_check=payload.nsfw_check,
+                                    web_search=bool(payload.web_search and flash_mode == 'auto'
+                                                    and not (payload.images or payload.videos or payload.audios)))
                         if flash_mode != 'auto':
                             body['omni_reference_task_type'] = flash_mode
                         if flash_mode in {'edit', 'extend'} or (image_with_roles and not (video_payload or audio_payload)):

@@ -53,9 +53,17 @@ class FlashRouteTests(unittest.TestCase):
         videos = [f'https://fixture.invalid/{i}.mp4' for i in range(5)]
         audios = [f'https://fixture.invalid/{i}.mp3' for i in range(5)]
         body = self.run_request(duration=30, output_format="mov", nsfw_check=True, web_search=True, seed=42, images=images, videos=videos, audios=audios, generate_audio=False)[0][0]
-        self.assertEqual((body['output_format'], body['nsfw_check'], body['web_search'], body['seed']), ('mov', True, True, 42))
+        self.assertEqual((body['output_format'], body['nsfw_check'], body['web_search'], body['seed']), ('mov', True, False, 42))
         self.assertEqual((body['duration'], body['resolution'], body['generate_audio']), (30, '480p', False))
         self.assertEqual((len(body['image_urls']),len(body['video_urls']),len(body['audio_urls'])), (10,5,5))
+
+    def test_search_only_for_text(self):
+        self.assertTrue(self.run_request(web_search=True)[0][0]['web_search'])
+        for refs in (dict(images=[dict(url='https://fixture.invalid/a.png',role='first_frame')]),
+                     dict(videos=['https://fixture.invalid/v.mp4']),
+                     dict(audios=['https://fixture.invalid/a.mp3'])):
+            with self.subTest(refs=refs):
+                self.assertFalse(self.run_request(web_search=True,**refs)[0][0]['web_search'])
 
     def test_edit_frames_and_validation(self):
         body = self.run_request(duration=-1, omni_reference_task_type='edit', videos=['https://fixture.invalid/a.mp4'], images=[{'url':'https://fixture.invalid/a.png','role':'first_frame'}])[0][0]

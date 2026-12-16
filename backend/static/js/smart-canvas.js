@@ -2618,12 +2618,27 @@ function renderVideoModelControl(models){
         </div>
     </div>`;
 }
+function syncSmartVideoGuards(refs){
+    if(settings.apiKind!=='video' || !isApiLikeEngine(settings.engine)) return;
+    const flash=isApimartSeedanceFlash(settings.videoProvider,settings.videoModel);
+    if(!flash && !isSmartH3Video()) return;
+    if(!refs){
+        const n=activeComposerNode() || selectedNode();
+        refs=n ? visibleReferenceImagesFor(n) : [];
+    }
+    const manual=manualSmartMediaLinks(settings);
+    const inputs={images:imageRefsOnly(refs),videos:manual.length ? manual : videoRefsOnly(refs),audios:audioRefsOnly(refs)};
+    if(flash) SeedanceFlashOptions.sync(dynamicParams,settings,inputs,()=>{persistActiveSmartSettings();scheduleSave();},toast);
+    else SeedanceFlashOptions.syncH3(dynamicParams,settings.videoUseFrameRoles,inputs);
+}
 function smartFlashDefaults(){
     if(!isApimartSeedanceFlash(settings.videoProvider,settings.videoModel)) return {};
     const n = activeComposerNode() || selectedNode();
     return SeedanceFlashOptions.defaults(settings,manualSmartVideoLink(settings) || (n && videoRefsOnly(visibleReferenceImagesFor(n)).length));
 }
 function renderVideoDurationControl(){
+    if(isApimartSeedanceFlash(settings.videoProvider,settings.videoModel) && settings.videoFlashMode==='edit')
+        return '<div class="smart-control" title="视频编辑自动跟随源视频时长"><button class="smart-pill" type="button" disabled>跟随源视频时长</button></div>';
     const v = Math.max(1, Math.min(60, Number(settings.videoDuration) || 5));
     const auto = settings.videoDurationMode !== 'manual';
     const flash=isApimartSeedanceFlash(settings.videoProvider, settings.videoModel);
@@ -2669,6 +2684,8 @@ function isSmartH3Video(sourceSettings=settings){
     return isApimartProviderId(sourceSettings.videoProvider) && Boolean(MiniMaxVideo.profile(sourceSettings.videoModel));
 }
 function renderVideoAspectControl(){
+    if(isApimartSeedanceFlash(settings.videoProvider,settings.videoModel) && ['edit','extend'].includes(settings.videoFlashMode))
+        return '<div class="smart-control" title="视频编辑和延长自动跟随源视频比例"><button class="smart-pill" type="button" disabled>跟随源视频比例</button></div>';
     if(isSmartH3Video() && settings.videoUseFrameRoles){
         return `<div class="smart-control aspect-control"><button class="smart-pill" type="button" disabled title="${escapeAttr(tr('smart.h3FrameAspectTip'))}"><i data-lucide="scan"></i><span>${escapeHtml(tr('smart.h3FrameAspect'))}</span></button></div>`;
     }
@@ -3779,6 +3796,7 @@ function markControlInteracting(el){
 }
 function bindDynamicParams(){
     SeedanceFlashOptions.bind(dynamicParams,settings,()=>{persistActiveSmartSettings();scheduleSave();});
+    syncSmartVideoGuards();
     dynamicParams.querySelectorAll('.smart-control').forEach(ctrl => {
         // 悬浮态的多选：鼠标移出整个控件（含上方弹层，弹层是 DOM 子节点）才解除，途中点参数不收起。
         const fitPopover = () => {
@@ -13349,6 +13367,7 @@ function renderInputThumbsRow(node){
     syncJimengModelPillForRefs();
     syncJimengVideoModelPillForRefs();
     const dedup = node ? visibleReferenceImagesFor(node) : [];
+    syncSmartVideoGuards(dedup);
     const manualRefKeys = new Set(manualReferenceImagesFor(node).map(img => inputRefKey(img)));
     const addActive = mentionInsertMode === 'manual-ref';
     const frameRoleMode = isApiLikeEngine(settings.engine) && settings.apiKind === 'video' && settings.videoUseFrameRoles;
@@ -16868,7 +16887,11 @@ async function runApiVideoGeneration(prompt, refs, runSettings=settings, returnT
             return_last_frame: Boolean(runSettings.videoReturnLastFrame),
             trusted_asset: useAssetUris
         };
-        if(flash) Object.assign(payload, SeedanceFlashOptions.payload(runSettings), {omni_reference_task_type:runSettings.videoFlashMode || 'auto'});
+        if(flash){
+            const inputs={images:refImages,videos:refVideos,audios:refAudios};
+            SeedanceFlashOptions.validate(runSettings,inputs,duration,payload.resolution);
+            Object.assign(payload, SeedanceFlashOptions.payload(runSettings,inputs), {omni_reference_task_type:runSettings.videoFlashMode || 'auto'});
+        }
         if(isSmartH3Video(runSettings)) MiniMaxVideo.validate(runSettings.videoModel,payload,{images:refImages,videos:refVideos,audios:refAudios});
         const result = await fetch('/api/canvas-video', {
             method:'POST',

@@ -9773,8 +9773,9 @@ function renderVideoBody(node){
     const mediaInputs = ordered.filter(src => src.refs?.some(ref => ['image','video','audio'].includes(mediaKindForRef(ref))));
     const promptInputs = ordered.filter(src => src.prompt && !src.refs?.length);
     const flashDefaults = () => isApimartSeedanceFlash(node.apiProvider,node.model) ? SeedanceFlashOptions.defaults(node,manualVideoUrlForNode(node) || mediaInputs.some(src=>src.refs.some(ref=>mediaKindForRef(ref)==="video"))) : {};
-    const autoDuration = node.videoDurationMode !== 'manual';
     sanitizeVideoNodeProviderModel(node);
+    const editingFlash = isApimartSeedanceFlash(node.apiProvider,node.model) && node.videoFlashMode==='edit';
+    const autoDuration = editingFlash || node.videoDurationMode !== 'manual';
     node.model = node.model || 'veo3-fast';
     wrap.innerHTML = `
         <div class="prompt-list mb-3"></div>
@@ -9865,8 +9866,9 @@ function renderVideoBody(node){
         }
         const followsFrame = isCanvasH3Video(node) && node.useFrameRoles;
         aspectSelect.querySelector('[data-h3-frame-aspect]')?.remove();
-        aspectSelect.disabled = Boolean(followsFrame);
-        aspectSelect.title = followsFrame ? tr('canvas.h3FrameAspectTip') : '';
+        const fixedRatio=flash && ['edit','extend'].includes(node.videoFlashMode);
+        aspectSelect.disabled = Boolean(followsFrame || fixedRatio);
+        aspectSelect.title = fixedRatio ? '视频编辑和延长跟随源视频比例' : followsFrame ? tr('canvas.h3FrameAspectTip') : '';
         if(followsFrame){
             const option = document.createElement('option');
             option.value = '__h3_frame__';
@@ -9875,7 +9877,7 @@ function renderVideoBody(node){
             aspectSelect.appendChild(option);
             aspectSelect.value = option.value;
         } else {
-            aspectSelect.value = node.aspectRatio || '16:9';
+            aspectSelect.value = flashDefaults().adaptive ? 'adaptive' : node.aspectRatio || '16:9';
         }
     };
     syncH3AspectControl();
@@ -9907,6 +9909,18 @@ function renderVideoBody(node){
         refreshNodes([node.id]);
     };
     SeedanceFlashOptions.bind(wrap,node,scheduleSave);
+    const media=mediaInputs.flatMap(src=>src.refs || []);
+    const inputs={images:imageRefsOnly(media),videos:manualVideoUrlForNode(node)?[manualVideoUrlForNode(node)]:videoRefsOnly(media),audios:audioRefsOnly(media)};
+    if(isApimartSeedanceFlash(node.apiProvider,node.model)) SeedanceFlashOptions.sync(wrap,node,inputs,scheduleSave,setStatus);
+    if(isCanvasH3Video(node)) SeedanceFlashOptions.syncH3(wrap,node.useFrameRoles,inputs);
+    if(editingFlash){
+        for(const el of [durationSelect,wrap.querySelector('[data-video-duration-mode]'),wrap.querySelector('[data-flash-model-duration]')]){
+            el.disabled=true;
+            el.title='视频编辑自动跟随源视频时长';
+        }
+        durationSelect.value='';
+        durationSelect.placeholder='跟随源视频';
+    }
     const flashMode = wrap.querySelector('.video-flash-mode');
     if(flashMode) flashMode.onchange = e => { e.stopPropagation(); node.videoFlashMode=e.target.value; scheduleSave(); refreshNodes([node.id]); };
     const flashAuto = wrap.querySelector('[data-flash-model-duration]');
@@ -10652,7 +10666,9 @@ async function runVideoNode(nodeId, opts={}){
     if(!opts.cascade){ node.running = true; refreshRunNodes(node, out); }
     else refreshRunNodes(node, out);
     try {
-        if(isCanvasH3Video(node)) MiniMaxVideo.validate(node.model,{duration,resolution:node.resolution,aspect_ratio:node.aspectRatio,watermark:node.watermark,use_frame_roles:node.useFrameRoles,multimodal:node.multimodal},{images:refs,videos:manualVideoUrlForNode(node) ? [manualVideoUrlForNode(node)] : videoRefs,audios:audioRefs});
+        const inputs={images:refs,videos:manualVideoUrlForNode(node) ? [manualVideoUrlForNode(node)] : videoRefs,audios:audioRefs};
+        if(flash) SeedanceFlashOptions.validate(node,inputs,duration,node.resolution);
+        if(isCanvasH3Video(node)) MiniMaxVideo.validate(node.model,{duration,resolution:node.resolution,aspect_ratio:node.aspectRatio,watermark:node.watermark,use_frame_roles:node.useFrameRoles,multimodal:node.multimodal},inputs);
         const result = await cascadeFetch('/api/canvas-video', {
             method:'POST',
             headers:{'Content-Type':'application/json'},
@@ -10677,7 +10693,7 @@ async function runVideoNode(nodeId, opts={}){
                 multimodal:Boolean(node.multimodal),
                 ...(isCanvasH3Video(node) ? {use_frame_roles:Boolean(node.useFrameRoles)} : {}),
                 return_last_frame:Boolean(node.returnLastFrame)
-                ,...(flash ? {...SeedanceFlashOptions.payload(node),omni_reference_task_type:node.videoFlashMode || 'auto'} : {})
+                ,...(flash ? {...SeedanceFlashOptions.payload(node,inputs),omni_reference_task_type:node.videoFlashMode || 'auto'} : {})
             })
         }, {cascadeTargetId}).then(async r => { if(!r.ok) throw new Error(await responseErrorMessage(r, tr('canvas.videoFailed'))); return r.json(); });
         if(result.video_task && out){
