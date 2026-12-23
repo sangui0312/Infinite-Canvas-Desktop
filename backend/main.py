@@ -13814,15 +13814,17 @@ async def canvas_video(payload: CanvasVideoRequest):
     submit_urls = video_submit_url_candidates(provider, base_url)
     submit_url = submit_urls[0]
     requested_model = selected_model(payload.model, 'agnes-video-v2.0' if is_agnes else 'veo3-fast')
-    is_seedance_flash = is_apimart and requested_model.lower() in {'seedance-2-5-flash', 'doubao-seedance-2-5-flash'}
+    flash_model = requested_model.lower().removeprefix('doubao-')
+    is_flash26 = flash_model == 'seedance-2-6-flash'
+    is_seedance_flash = is_apimart and (is_flash26 or flash_model == 'seedance-2-5-flash')
     flash_mode = str(payload.omni_reference_task_type or 'auto').strip().lower()
     if is_seedance_flash:
         if payload.output_format not in {"mp4", "mov"}:
             raise HTTPException(400, "Flash 输出格式须选择 MP4 或 MOV。")
         if flash_mode not in {'auto', 'reference', 'edit', 'extend'}:
-            raise HTTPException(400, 'Seedance 2.5 Flash 的任务类型无效。')
+            raise HTTPException(400, 'Seedance Flash 的任务类型无效。')
         if len(payload.images) > 10 or len(payload.videos) > 5 or len(payload.audios) > 5:
-            raise HTTPException(400, 'Seedance 2.5 Flash 最多支持 10 张图片、5 个视频和 5 段音频。')
+            raise HTTPException(400, 'Seedance Flash 最多支持 10 张图片、5 个视频和 5 段音频。')
         if flash_mode in {'edit', 'extend'} and not payload.videos:
             raise HTTPException(400, '视频编辑和延长需要至少一个参考视频。')
         if flash_mode == 'reference' and not (payload.images or payload.videos or payload.audios):
@@ -13830,9 +13832,10 @@ async def canvas_video(payload: CanvasVideoRequest):
         if flash_mode == 'edit' and payload.duration != -1:
             raise HTTPException(400, '视频编辑的时长须选择自动，跟随源视频。')
         if payload.duration != -1 and not 4 <= payload.duration <= 30:
-            raise HTTPException(400, 'Seedance 2.5 Flash 时长须为 4–30 秒，或选择自动。')
-        if payload.resolution and payload.resolution.lower() not in {'480p', '720p'}:
-            raise HTTPException(400, 'Seedance 2.5 Flash 仅支持 480P 和 720P。')
+            raise HTTPException(400, 'Seedance Flash 时长须为 4–30 秒，或选择自动。')
+        allowed_resolutions = ('480p', '720p', '1080p') if is_flash26 else ('480p', '720p')
+        if payload.resolution and payload.resolution.lower() not in allowed_resolutions:
+            raise HTTPException(400, 'Seedance Flash 仅支持 ' + '、'.join(allowed_resolutions).upper() + '。')
         roles = [str(ref.role or '').strip() for ref in payload.images]
         if roles.count('first_frame') > 1 or roles.count('last_frame') > 1 or ('last_frame' in roles and 'first_frame' not in roles):
             raise HTTPException(400, '首尾帧各最多一张，尾帧需要同时提供首帧。')

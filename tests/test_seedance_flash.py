@@ -25,7 +25,7 @@ class FlashRouteTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.fixture.BackendTests.tearDownClass()
 
-    def run_request(self, result=None, **kwargs):
+    def run_request(self, result=None, model='seedance-2-5-flash', **kwargs):
         m = self.m
         requests = []
         async def uploaded(*args):
@@ -44,7 +44,7 @@ class FlashRouteTests(unittest.TestCase):
                     stack.enter_context(patch.object(m,name,value))
                 stack.enter_context(patch.object(m.httpx.AsyncClient,'send',side_effect=AssertionError('network disabled')))
                 with contextlib.redirect_stdout(io.StringIO()):
-                    return await m.canvas_video(m.CanvasVideoRequest(prompt='fixture',provider_id='apimart',model='seedance-2-5-flash',**kwargs))
+                    return await m.canvas_video(m.CanvasVideoRequest(prompt='fixture',provider_id='apimart',model=model,**kwargs))
         response = asyncio.run(run())
         return requests, response
 
@@ -56,6 +56,18 @@ class FlashRouteTests(unittest.TestCase):
         self.assertEqual((body['output_format'], body['nsfw_check'], body['web_search'], body['seed']), ('mov', True, False, 42))
         self.assertEqual((body['duration'], body['resolution'], body['generate_audio']), (30, '480p', False))
         self.assertEqual((len(body['image_urls']),len(body['video_urls']),len(body['audio_urls'])), (10,5,5))
+
+    def test_flash26(self):
+        for model in ('seedance-2-6-flash', 'doubao-seedance-2-6-flash'):
+            body = self.run_request(model=model, duration=30, resolution='1080p', generate_audio=False,
+                                    output_format='mov', web_search=True)[0][0]
+            self.assertEqual((body['model'], body['duration'], body['resolution'], body['generate_audio'],
+                              body['output_format'], body['web_search']), (model, 30, '1080p', False, 'mov', True))
+            body = self.run_request(model=model, duration=-1, omni_reference_task_type='edit',
+                                    videos=['https://fixture.invalid/a.mp4'])[0][0]
+            self.assertEqual((body['duration'], body['size'], body['resolution']), (-1, 'adaptive', '480p'))
+            with self.assertRaises(HTTPException):
+                self.run_request(model=model, resolution='4k')
 
     def test_search_only_for_text(self):
         self.assertTrue(self.run_request(web_search=True)[0][0]['web_search'])

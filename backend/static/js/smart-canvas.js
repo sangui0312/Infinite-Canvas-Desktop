@@ -2722,13 +2722,13 @@ function renderVideoResolutionControl(){
     </div>`;
 }
 function videoResolutionOptions(providerId, model){
-    if(isApimartSeedanceFlash(providerId, model)) return [['','默认 480P'], ['480p','480P'], ['720p','720P']];
+    if(isApimartSeedanceFlash(providerId, model)) return SeedanceFlashOptions.resolutions(model);
     const profile=isApimartProviderId(providerId) && MiniMaxVideo.profile(model);
     if(profile) return [['',tr('smart.videoResAuto')],...profile.resolutions.map(v=>[v,v.toUpperCase()])];
     return [['', tr('smart.videoResAuto')], ['480p','480P'], ['720p','720P'], ['768p','768P'], ['1080p','1080P'], ['2k','2K'], ['4k','4K']];
 }
 function isApimartSeedanceFlash(providerId, model){
-    return isApimartProviderId(providerId) && ['seedance-2-5-flash','doubao-seedance-2-5-flash'].includes(String(model || '').trim().toLowerCase());
+    return isApimartProviderId(providerId) && SeedanceFlashOptions.isFlash(model);
 }
 function renderSmartFlashFields(){
     const format = settings.videoFlashFormat === 'mov' ? 'mov' : 'mp4';

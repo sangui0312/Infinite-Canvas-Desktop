@@ -1,4 +1,12 @@
 window.SeedanceFlashOptions = {
+    isFlash(model){
+        return /^(?:doubao-)?seedance-2-[56]-flash$/i.test(String(model || '').trim());
+    },
+    resolutions(model){
+        const choices = [['','默认 480P'], ['480p','480P'], ['720p','720P']];
+        if(/^(?:doubao-)?seedance-2-6-flash$/i.test(String(model || '').trim())) choices.push(['1080p','1080P']);
+        return choices;
+    },
     searchReason(s, {images=[], videos=[], audios=[]}={}) {
         if(s.videoUseFrameRoles || s.useFrameRoles) return '首尾帧模式不能开启联网搜索，请切换到纯文本生成。';
         if(images.length || videos.length || audios.length)
@@ -42,7 +50,9 @@ window.SeedanceFlashOptions = {
         const last=images.filter(i=>i.role==='last_frame').length;
         if(first>1 || last>1 || (last && !first)) throw Error('首尾帧各最多一张，指定尾帧时请先添加首帧。');
         if(duration!==-1 && (!Number.isInteger(duration)||duration<4||duration>30)) throw Error('视频时长请选择自动或 4–30 秒。');
-        if(resolution && !/^(480|720)p$/i.test(resolution)) throw Error('当前模型仅支持 480P 和 720P。');
+        const choices = this.resolutions(s.videoModel || s.model);
+        if(resolution && !choices.some(([v])=>v===resolution.toLowerCase()))
+            throw Error('当前模型仅支持 ' + choices.slice(1).map(([,label])=>label).join('、') + '。');
     },
     defaults(s, hasVideo) {
         const auto = !!hasVideo && (s.videoFlashMode || 'auto') === 'auto';

@@ -37,3 +37,25 @@ test('edit and extension keep user choices intact, reject missing media and inva
     assert.throws(()=>options.validate({}, {},5,'1080p'),/720P/);
     options.validate(edit,{images:[{role:'first_frame'}],videos:['source']},-1,'720p');
 });
+
+test('both canvases offer 1080p only for APIMart Flash 2.6 and retain 480p default',()=>{
+    for(const file of ['canvas.js','smart-canvas.js']){
+        const src=fs.readFileSync('backend/static/js/'+file,'utf8');
+        const ctx={SeedanceFlashOptions:options,isApimartProviderId:id=>id==='apimart'};
+        for(const name of ['isApimartSeedanceFlash','videoResolutionOptions']){
+            const start=src.indexOf('function '+name+'(');
+            vm.runInNewContext(src.slice(start,src.indexOf('\nfunction ',start+1)),ctx);
+        }
+        for(const model of ['seedance-2-6-flash','doubao-seedance-2-6-flash']){
+            assert.equal(ctx.isApimartSeedanceFlash('other',model),false);
+            const items=ctx.videoResolutionOptions('apimart',model);
+            assert.equal(items[0][1],'默认 480P');
+            assert.deepEqual(Array.from(items,x=>x[0]),['','480p','720p','1080p']);
+            const s=file==='canvas.js'?{model}:{videoModel:model};
+            options.validate(s,{},30,'1080p');
+            assert.throws(()=>options.validate(s,{},30,'4k'));
+        }
+        assert.throws(()=>options.validate({model:'seedance-2-5-flash'},{},5,'1080p'));
+        assert.equal(ctx.isApimartSeedanceFlash('apimart','seedance-2-6'),false);
+    }
+});
