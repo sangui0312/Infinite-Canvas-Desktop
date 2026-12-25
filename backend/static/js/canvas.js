@@ -861,7 +861,9 @@ function extImageParams(source={}, refs=[]){
         const parts = String(size).split(':').map(Number);
         if(parts.length === 2 && parts.every(value => Number.isFinite(value) && value > 0)) size = allowed.find(value => { const [w,h] = value.split(':').map(Number); return Math.abs(parts[0] / parts[1] - w / h) < 1e-8; });
     }
-    if(size !== 'auto' && !allowed.includes(size) && (source.ratio === 'source' || source.imageSizeFromReference === true)) size = 'auto';
+    if(size !== 'auto' && !allowed.includes(size) && ['source','custom'].includes(source.ratio) && source.resolution !== 'custom'){
+        size = GptImage26.closestRatio(...String(source.customRatio || size || '').split(':').map(Number));
+    } else if(!allowed.includes(size) && source.imageSizeFromReference === true) size = 'auto';
     if(size !== 'auto' && !allowed.includes(size)) throw new Error('GPT-Image-2.5 Ext 不支持此比例，请选择自动或列出的 10 种比例。');
     if(!['1k','2k','4k'].includes(resolution)) throw new Error('GPT-Image-2.5 Ext 分辨率须为 1K / 2K / 4K。');
     return {version, size, resolution:resolution.toUpperCase()};
@@ -890,7 +892,7 @@ function isApimartNanoBanana2Model(model){
 function imageReferenceLimitForModel(model, providerId=''){
     if(!isApimartProviderId(providerId)) return CANVAS_REFERENCE_IMAGE_MAX;
     if(isGptImageExtModel(model) || isApimartGptImage25Model(model)) return 16;
-    if(isApimartNanoBanana2Model(model)) return 14;
+    if(isApimartNanoBanana2Model(model) || CanvasRatio.nano(model)) return 14;
     if(isGptImageAutoSizeModel(model)) return 15;
     return CANVAS_REFERENCE_IMAGE_MAX;
 }
@@ -1135,41 +1137,16 @@ function normalizeApiNodeSizeChoice(node){
     if(!allowAuto && node.resolution === 'auto') node.resolution = '1k';
     if(node.resolution === '0.5k' && !(isApimartProviderId(node.apiProvider) && isApimartNanoBanana2Model(node.model))) node.resolution = '1k';
 }
+function classicNano3(gen){
+    return CanvasRatio.nano(gen.model) && isApimartProviderId(gen.apiProvider);
+}
 async function generatorSizeForRun(gen, refs){
-    if(isGptImageExtModel(gen.model) && gen.ratio === 'source'){
-        const currentRefs=imageRefsOnly(refs || []);
-        const ref=currentRefs[Math.min(Math.max(0, Number(gen.sourceRatioImageIndex) || 0), Math.max(0,currentRefs.length - 1))];
-        gen.customRatio = currentRefs.length ? '' : '1:1';
-        gen.customRatioWidth = ''; gen.customRatioHeight = '';
-        if(ref?.url){
-            try{ const dims=await getImageDimensions(ref.url); gen.customRatio=`${dims.width}:${dims.height}`; }
-            catch(_){}
-        }
-        return extImageParams(gen, currentRefs).size;
+    if(gen.ratio === 'source'){
+        Object.assign(gen,await CanvasRatio.read(gen,imageRefsOnly(refs || []),getImageDimensions));
     }
-
-    if((gen.ratio || 'square') === 'source'){
-        const imageRefs = imageRefsOnly(refs || []);
-        const requested = Math.max(0, Number(gen.sourceRatioImageIndex) || 0);
-        if(imageRefs.length && requested > imageRefs.length - 1){
-            console.warn(`[canvas] 原图自适应：第 ${requested + 1} 张输入图当前不可用（循环图片可能已耗尽），已回退到第 ${imageRefs.length} 张`);
-        }
-        const index = Math.min(requested, Math.max(0, imageRefs.length - 1));
-        const ref = imageRefs[index];
-        if(ref?.url){
-            try {
-                const dims = await getImageDimensions(ref.url);
-                const parts = ratioPartsFromDimensions(dims.width, dims.height);
-                gen.customRatioWidth = String(parts.width);
-                gen.customRatioHeight = String(parts.height);
-                gen.customRatio = `${parts.width}:${parts.height}`;
-            } catch(_) {}
-        }
-    }
+    if(classicNano3(gen)) return CanvasRatio.nanoParams(gen,API_RATIO_VALUES,refs.length).size;
     if(isGptImageExtModel(gen.model)) return extImageParams(gen, refs).size;
-    const ratio = (gen.ratio === 'source' && !gen.customRatio)
-        ? 'square'
-        : (gen.ratio ?? 'square');
+    const ratio = gen.ratio || 'square';
     return apiImageSize(ratio, gen.resolution || defaultApiImageResolution(gen.model), gen.customRatio || '', gen.customSize || '');
 }
 function normalizeApiNodeLayout(node){
@@ -9254,7 +9231,7 @@ function sourceRatioSelectOptions(items, node){
     const images = imageRefsOnly((items || []).map(item => item.ref));
     if(!images.length) return `<option value="0" disabled>${escapeHtml(tr('canvas.adaptiveSourceImageEmpty'))}</option>`;
     const requested = Math.max(0, Number(node?.sourceRatioImageIndex) || 0);
-    const current = Math.min(requested, images.length - 1);
+    const current = requested;
     let html = images.map((ref, i) => {
         const item = (items || []).find(x => x.ref === ref);
         const tag = item?.fromLoop ? ` · ${escapeHtml(tr('canvas.adaptiveSourceImageLoop'))}` : '';
@@ -9262,7 +9239,7 @@ function sourceRatioSelectOptions(items, node){
         return `<option value="${i}" ${i === current ? 'selected' : ''}>${escapeHtml(tr('canvas.adaptiveSourceImageShort'))}${i + 1}${tag}${name}</option>`;
     }).join('');
     if(requested > images.length - 1){
-        html += `<option value="${images.length - 1}" disabled>${escapeHtml(tr('canvas.adaptiveSourceImageDepleted'))}</option>`;
+        html += `<option value="${requested}" disabled selected>${escapeHtml(tr('canvas.adaptiveSourceImageDepleted'))}</option>`;
     }
     return html;
 }
@@ -9352,6 +9329,7 @@ function renderGeneratorBody(node){
                     <select class="select-lite source-ratio-select"></select>
                 </label>
             </div>
+            <small class="ratio-result" style="display:none;overflow-wrap:anywhere"></small>
             <div class="gen-settings-row custom-size-row" style="display:none">
                 <label class="field">
                     <div class="setting-title">${tr('canvas.width')}</div>
@@ -9485,31 +9463,35 @@ function renderGeneratorBody(node){
     };
     hydrateCustomParts();
     let sourceRatioRequest = 0;
-    const updateSourceRatioFromSelectedRef = async () => {
-        if(node.ratio !== 'source') return;
-        const refs = sourceRatioRefs();
-        const index = Math.min(Math.max(0, Number(node.sourceRatioImageIndex) || 0), Math.max(0, refs.length - 1));
-        const ref = refs[index];
-        const requestId = ++sourceRatioRequest;
-        if(!ref){
-            node.customRatio = '';
-            node.customRatioWidth = '';
-            node.customRatioHeight = '';
-            customRatioWInput.value = '';
-            customRatioHInput.value = '';
-            return;
-        }
+    const ratioResult=wrap.querySelector('.ratio-result');
+    const showRatio = message => {
+        ratioResult.textContent=message;
+        ratioResult.style.display=message?'block':'none';
+    };
+    const showMappedRatio = () => {
+        if(!node.customRatio) return showRatio('');
         try {
-            const dims = await getImageDimensions(ref.url);
-            if(requestId !== sourceRatioRequest || node.ratio !== 'source') return;
-            const parts = ratioPartsFromDimensions(dims.width, dims.height);
-            node.customRatioWidth = String(parts.width);
-            node.customRatioHeight = String(parts.height);
-            node.customRatio = `${parts.width}:${parts.height}`;
-            customRatioWInput.value = node.customRatioWidth;
-            customRatioHInput.value = node.customRatioHeight;
-            scheduleSave();
-        } catch(_) {}
+            const mapped=classicNano3(node) ? CanvasRatio.nanoParams(node,API_RATIO_VALUES).size :
+                isGptImageExtModel(node.model) ? extImageParams(node).size : '';
+            showRatio((node.ratio==='source'?'原图 ':'输入 ')+node.customRatio+(mapped?' → 提交 '+mapped:''));
+        } catch(error){showRatio(error.message);}
+    };
+    const updateSourceRatioFromSelectedRef = async () => {
+        const id=++sourceRatioRequest;
+        showRatio('正在读取原图比例…');
+        try {
+            const parts=await CanvasRatio.read(node,sourceRatioRefs(),getImageDimensions);
+            if(id!==sourceRatioRequest || node.ratio!=='source') return;
+            Object.assign(node,parts);
+            customRatioWInput.value=parts.customRatioWidth;
+            customRatioHInput.value=parts.customRatioHeight;
+            showMappedRatio();
+        } catch(error){
+            if(id!==sourceRatioRequest || node.ratio!=='source') return;
+            node.customRatio=node.customRatioWidth=node.customRatioHeight='';
+            customRatioWInput.value=customRatioHInput.value='';
+            showRatio(error.message);
+        }
     };
     const originalRatioOptions = ratioSelect.innerHTML;
     const originalResolutionOptions = resolutionSelect.innerHTML;
@@ -9517,7 +9499,15 @@ function renderGeneratorBody(node){
         const ext = isGptImageExtModel(node.model);
         ratioSelect.innerHTML = originalRatioOptions;
         resolutionSelect.innerHTML = originalResolutionOptions;
-        if(ext){
+        const nano3=classicNano3(node);
+        if(nano3){
+            ratioSelect.querySelector('option[value="ultratall"]')?.remove();
+            for(const ratio of ['1:4','4:1','1:8','8:1']) ratioSelect.add(new Option(ratio,ratio));
+            resolutionSelect.add(new Option('8K','8k'));
+            resolutionSelect.querySelector('option[value="custom"]')?.remove();
+            if(!['1k','2k','4k','8k'].includes(node.resolution)) node.resolution='1k';
+        } else if(node.resolution==='8k') node.resolution='1k';
+        if(ext || nano3){
             for(const [value,label] of [['auto','自动比例'],['5:4','5:4'],['4:5','4:5']]){
                 const option=document.createElement('option'); option.value=value; option.textContent=label; ratioSelect.appendChild(option);
             }
@@ -9537,6 +9527,7 @@ function renderGeneratorBody(node){
             squareOption.title = '';
         }
         const ratioValue = node.ratio && [...ratioSelect.options].some(opt => opt.value === node.ratio) ? node.ratio : 'square';
+        if(node.ratio && node.ratio!==ratioValue) node.ratio=ratioValue;
         ratioSelect.value = ratioValue;
         resolutionSelect.value = node.resolution || defaultApiImageResolution(node.model);
         ratioSelect.disabled = node.resolution === 'custom' || node.resolution === 'auto';
@@ -9548,7 +9539,7 @@ function renderGeneratorBody(node){
         customRatioHInput.value = node.customRatioHeight || '';
         customWInput.value = node.customWidth || '';
         customHInput.value = node.customHeight || '';
-        if(fitSizeBtn) fitSizeBtn.disabled = !referenceImages.some(ref => ref.url);
+        if(fitSizeBtn) fitSizeBtn.disabled = nano3 || !referenceImages.some(ref => ref.url);
         if(sourceRatioRow){
             sourceRatioRow.style.display = (node.resolution !== 'auto' && node.ratio === 'source') ? 'flex' : 'none';
             if(sourceRatioSelect){
@@ -9558,6 +9549,8 @@ function renderGeneratorBody(node){
         }
         syncQualityControls();
         if(node.ratio === 'source') updateSourceRatioFromSelectedRef();
+        else if(node.ratio==='custom') showMappedRatio();
+        else showRatio('');
     };
     qualitySelect.onmousedown = e => e.stopPropagation();
     qualitySelect.onclick = e => e.stopPropagation();
@@ -10429,13 +10422,14 @@ async function runGenerator(genId, opts={}){
     const refs = imageRefsOnly(sources.flatMap(s => s.refs || []));
     const downloadSourceRef = loopImageDownloadRef(sources);
     if(!prompt && !refs.length){ alert(tr('canvas.needPromptOrImage')); return; }
-    const imageRunSettings = GptImage26.isModel(gen.model) ? {...gen} : gen;
-    let extParams = null;
-    if(isGptImageExtModel(gen.model)){
-        if(!opts.cascade) gen.running = true;
-        try { await generatorSizeForRun(imageRunSettings, refs); extParams = extImageParams(imageRunSettings, refs); }
-        catch(error){ gen.running = false; if(opts.cascade) throw error; showErrorModal(error.message); return; }
-    }
+    const imageRunSettings = {...gen};
+    let extParams = null, requestSize;
+    if(!opts.cascade) gen.running = true;
+    try {
+        requestSize=await generatorSizeForRun(imageRunSettings,refs);
+        if(isGptImageExtModel(imageRunSettings.model)) extParams=extImageParams(imageRunSettings,refs);
+        if(classicNano3(imageRunSettings)) extParams=CanvasRatio.nanoParams(imageRunSettings,API_RATIO_VALUES,refs.length);
+    } catch(error){ gen.running = false; if(opts.cascade) throw error; showErrorModal(error.message); return; }
     const count = Math.max(1, Math.min(8, Number(gen.count || 1)));
     let out = outputForNode(gen, 460);
     const run = runSnapshot(gen, prompt || 'Edit the reference images.', refs);
@@ -10448,7 +10442,7 @@ async function runGenerator(genId, opts={}){
         prompt: prompt || 'Edit the reference images.',
         provider_id:providerId,
         model,
-        size:await generatorSizeForRun(imageRunSettings, refs),
+        size:requestSize,
         reference_images:refs.slice(0, imageReferenceLimitForModel(model, providerId))
     };
     if(extParams) Object.assign(payload, extParams, {reference_images:refs, n:1});
@@ -10555,18 +10549,18 @@ async function runGeneratorLegacy(genId, opts={}){
     const prompt = sources.map(s => s.prompt).filter(Boolean).join('\n\n');
     const refs = imageRefsOnly(sources.flatMap(s => s.refs || []));
     if(!prompt && !refs.length){ alert(tr('canvas.needPromptOrImage')); return; }
-    const imageRunSettings = GptImage26.isModel(gen.model) ? {...gen} : gen;
-    let extParams = null;
-    if(isGptImageExtModel(gen.model)){
-        if(!opts.cascade) gen.running = true;
-        try { await generatorSizeForRun(imageRunSettings, refs); extParams = extImageParams(imageRunSettings, refs); }
-        catch(error){ gen.running = false; if(opts.cascade) throw error; showErrorModal(error.message); return; }
-    }
+    const imageRunSettings = {...gen};
+    let extParams = null, requestSize;
+    if(!opts.cascade) gen.running = true;
+    try {
+        requestSize=await generatorSizeForRun(imageRunSettings,refs);
+        if(isGptImageExtModel(imageRunSettings.model)) extParams=extImageParams(imageRunSettings,refs);
+        if(classicNano3(imageRunSettings)) extParams=CanvasRatio.nanoParams(imageRunSettings,API_RATIO_VALUES,refs.length);
+    } catch(error){ gen.running = false; if(opts.cascade) throw error; showErrorModal(error.message); return; }
     const count = Math.max(1, Math.min(8, Number(gen.count || 1)));
     let out = outputForNode(gen, 460);
     const pendingIds = Array.from({length:count}, () => uid('p'));
     const run = runSnapshot(gen, prompt || 'Edit the reference images.', refs);
-    const requestSize = await generatorSizeForRun(imageRunSettings, refs);
     if(out) out._pending = [...(out._pending||[]), ...pendingIds.map(id => makePendingForRun(id, run, gen, {refs, requestSize}))];
     if(!opts.cascade){
         gen.running = true;

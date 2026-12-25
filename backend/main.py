@@ -9089,7 +9089,35 @@ def is_apimart_nano_banana_2_model(model):
         "nano-banana-2-ext",
     }
 
+def is_apimart_nano3_ext(model):
+    return str(model or '').strip().lower() in {'nano-banana-3-ext', 'gemini-nano-banana-3-ext'}
+
+
+def nano3_image_options(size, aspect_ratio, resolution):
+    ratios = ('1:1','2:3','3:2','3:4','4:3','4:5','5:4','9:16','16:9','21:9','1:4','4:1','1:8','8:1')
+    ratio = str(aspect_ratio or size or 'auto').strip().lower()
+    tier = str(resolution or '').strip().upper()
+    w, h = parse_size_pair(size)
+    if not aspect_ratio and w and h:
+        ratio = f'{w}:{h}'
+    if ratio != 'auto' and ratio not in ratios:
+        if not re.fullmatch(r'[1-9]\d*:[1-9]\d*', ratio):
+            raise HTTPException(400, 'Nano Banana 3 Ext 比例无效，请重新选择。')
+        def value(pair):
+            width, height = map(int, pair.split(':'))
+            return width / height
+        target = value(ratio)
+        ratio = min(ratios, key=lambda pair: abs(target / value(pair) - 1))
+    if not tier:
+        tier = apimart_size_resolution(size)[1].upper() if w and h else '1K'
+    if tier not in ('1K','2K','4K','8K'):
+        raise HTTPException(400, 'Nano Banana 3 Ext 仅支持 1K、2K、4K、8K。')
+    return dict(aspect_ratio=ratio, resolution=tier)
+
+
 def apimart_image_reference_limit(model):
+    if is_apimart_nano3_ext(model):
+        return 14
     if gpt_image26.is_model(model):
         return 16
     if is_apimart_gpt_image_25_ext_model(model):
@@ -9648,9 +9676,15 @@ async def generate_ai_image(prompt, size, quality, model, reference_images=None,
             response = await post_with_overload_retry(client, gen_url, headers=api_headers(provider=provider, model=model), json=body)
         elif is_apimart:
             is_gpt25 = is_apimart_gpt_image_25_model(model)
-            requested_resolution = resolution if is_gpt25 or is_apimart_nano_banana_2_model(model) else ''
-            (apimart_size, apimart_resolution) = apimart_size_resolution(size, requested_resolution)
-            body = {'model': model, 'prompt': prompt, 'n': 1, 'size': apimart_size, 'resolution': apimart_resolution, 'official_fallback': False}
+            nano3 = is_apimart_nano3_ext(model)
+            if nano3 and len(image_refs) > 14:
+                raise HTTPException(400, 'Nano Banana 3 Ext 最多支持 14 张参考图。')
+            if nano3:
+                body = dict(model=model, prompt=prompt, **nano3_image_options(size, aspect_ratio, resolution))
+            else:
+                requested_resolution = resolution if is_gpt25 or is_apimart_nano_banana_2_model(model) else ''
+                (apimart_size, apimart_resolution) = apimart_size_resolution(size, requested_resolution)
+                body = {'model': model, 'prompt': prompt, 'n': 1, 'size': apimart_size, 'resolution': apimart_resolution, 'official_fallback': False}
             if is_gpt25:
                 if quality:
                     body['quality'] = quality

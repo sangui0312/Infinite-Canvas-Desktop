@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='gpt26-ui-',dir=ROOT/'.test-data') as da
     os.environ.update(IC_DESKTOP_DATA_DIR=data,PYTHONDONTWRITEBYTECODE='1',API_PROVIDER_APIMART_KEY='fixture-only')
     sys.dont_write_bytecode=True
     (Path(data)/'data').mkdir()
-    provider=dict(id='apimart',name='APIMART',base_url='https://fixture.invalid',protocol='apimart',image_request_mode='openai',enabled=True,image_models=['gpt-image-2.6-ext','gpt-image-2.5-ext'],chat_models=['fixture-chat'],video_models=[])
+    provider=dict(id='apimart',name='APIMART',base_url='https://fixture.invalid',protocol='apimart',image_request_mode='openai',enabled=True,image_models=['gpt-image-2.6-ext','gpt-image-2.5-ext','nano-banana-3-ext'],chat_models=['fixture-chat'],video_models=[])
     (Path(data)/'data/api_providers.json').write_text(json.dumps([provider]),encoding='utf-8')
     sys.path.insert(0,os.environ.get('GPT26_UI_BACKEND',str(ROOT/'backend')))
     import main as m
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='gpt26-ui-',dir=ROOT/'.test-data') as da
             return httpx.Response(200,json={'data':[{'task_id':'task_fixture_'+str(len(posts)),'status':'submitted'}]})
         if '/v1/tasks/' in request.url.path:
             task=request.url.path.rsplit('_',1)[-1]
-            fmt=posts[int(task)-1]['output_format']
+            fmt=posts[int(task)-1].get('output_format','png')
             return httpx.Response(200,json={'data':{'status':'completed','result':{'images':[{'url':['https://fixture.invalid/result.'+fmt]}]}}})
         fmt=request.url.path.rsplit('.',1)[-1]
         return httpx.Response(200,content={'gif':gif.getvalue(),'svg':svg}.get(fmt,image.getvalue()),headers={'content-type':{'gif':'image/gif','svg':'image/svg+xml'}.get(fmt,'image/png')})

@@ -325,6 +325,7 @@ let settings = {
     model:'',
     ratio:'square',
     resolution:'4k',
+    sourceRatioImageIndex:0,
     customRatio:'',
     customRatioWidth:'',
     customRatioHeight:'',
@@ -509,7 +510,7 @@ function smartPreviewImgHtml(itemOrUrl, size=512, attrs=''){
 }
 function loadSmartOriginalImageDimensions(url){
     const src = displayMediaUrl({url:smartOriginalMediaUrl(url)});
-    if(!src || /^data:/i.test(src) || /^blob:/i.test(src)) return Promise.resolve(null);
+    if(!src) return Promise.resolve(null);
     return new Promise(resolve => {
         const img = new Image();
         img.onload = () => resolve(img.naturalWidth && img.naturalHeight ? {w:img.naturalWidth, h:img.naturalHeight} : null);
@@ -805,7 +806,9 @@ function extImageParams(source={}, refs=[]){
         const parts = String(size).split(':').map(Number);
         if(parts.length === 2 && parts.every(value => Number.isFinite(value) && value > 0)) size = allowed.find(value => { const [w,h] = value.split(':').map(Number); return Math.abs(parts[0] / parts[1] - w / h) < 1e-8; });
     }
-    if(size !== 'auto' && !allowed.includes(size) && (source.ratio === 'source' || source.imageSizeFromReference === true)) size = 'auto';
+    if(size !== 'auto' && !allowed.includes(size) && ['source','custom'].includes(source.ratio) && source.resolution !== 'custom'){
+        size = GptImage26.closestRatio(...String(source.customRatio || size || '').split(':').map(Number));
+    } else if(!allowed.includes(size) && source.imageSizeFromReference === true) size = 'auto';
     if(size !== 'auto' && !allowed.includes(size)) throw new Error('GPT-Image-2.5 Ext 不支持此比例，请选择自动或列出的 10 种比例。');
     if(!['1k','2k','4k'].includes(resolution)) throw new Error('GPT-Image-2.5 Ext 分辨率须为 1K / 2K / 4K。');
     return {version, size, resolution:resolution.toUpperCase()};
@@ -834,7 +837,7 @@ function isApimartNanoBanana2Model(model){
 function imageReferenceLimitForModel(model, providerId=''){
     if(!isApimartProviderId(providerId)) return SMART_REFERENCE_IMAGE_MAX;
     if(isGptImageExtModel(model) || isApimartGptImage25Model(model)) return 16;
-    if(isApimartNanoBanana2Model(model)) return 14;
+    if(isApimartNanoBanana2Model(model) || CanvasRatio.nano(model)) return 14;
     if(isGptImageAutoSizeModel(model)) return 15;
     return SMART_REFERENCE_IMAGE_MAX;
 }
@@ -3121,14 +3124,36 @@ function imageSizeForRatio(img){
     const h = Math.round(Number(img?.natural_h || img?.height || img?.h || 0));
     return w > 0 && h > 0 ? {w, h} : null;
 }
+function smartNano3(s=settings){
+    return CanvasRatio.nano(s.model) && isApimartProviderId(s.provider_id);
+}
 function sourceRatioImageForNode(node){
-    const images = (node?.images || []).filter(img => img?.url && !isAudioMediaItem(img));
-    if(!images.length) return null;
-    if(selectedImage.nodeId === node?.id && selectedImage.index >= 0 && imagesForNode(node)[selectedImage.index]){
-        const selected = imagesForNode(node)[selectedImage.index];
-        if(imageSizeForRatio(selected)) return selected;
-    }
-    return images.find(img => imageSizeForRatio(img)) || images[0];
+    return imageRefsOnly(visibleReferenceImagesFor(node))[CanvasRatio.index(settings)];
+}
+function smartRatioDetails(){
+    if(settings.ratio==='custom') return renderInlineCustomRatioFields()+entry();
+    if(settings.ratio!=='source') return '';
+    const refs=imageRefsOnly(visibleReferenceImagesFor(activeComposerNode() || selectedNode()));
+    const index=CanvasRatio.index(settings);
+    const choices=refs.map((ref,i)=>`<option value="${i}" ${index===i?'selected':''}>图${i+1} · ${escapeHtml(String(ref.name || '参考图').slice(0,22))}</option>`).join('');
+    return `<label class="ratio-origin">适配图片<select data-param="sourceRatioImageIndex">${choices}${!refs[index]?`<option disabled selected>图${index+1} 不存在</option>`:''}</select></label>`+entry();
+    function entry(){return '<div class="ratio-preview" aria-live="polite"></div>';}
+}
+async function updateSmartRatioPreview(){
+    const el=dynamicParams.querySelector('.ratio-preview');
+    if(!el) return;
+    const s={...settings};
+    try{
+        if(s.ratio==='source'){
+            el.textContent='正在读取原图比例…';
+            const refs=imageRefsOnly(visibleReferenceImagesFor(activeComposerNode() || selectedNode()));
+            Object.assign(s,await CanvasRatio.read(s,refs,loadSmartOriginalImageDimensions));
+        }
+        if(!s.customRatio){el.textContent='请输入宽高比例';return;}
+        const mapped=smartNano3(s)?CanvasRatio.nanoParams(s,API_RATIO_VALUES).size:
+            isGptImageExtModel(s.model)?extImageParams(s).size:'';
+        el.textContent=(s.ratio==='source'?'原图 ':'输入 ')+s.customRatio+(mapped?' → 提交 '+mapped:'');
+    } catch(error){el.textContent=error.message;}
 }
 function reducedRatioForImage(img){
     const size = imageSizeForRatio(img);
@@ -3146,7 +3171,10 @@ function applySourceRatioToSettings(prefix=''){
     const ratioKey = prefix ? `${prefix}Ratio` : 'ratio';
     if(settings[ratioKey] !== 'source') return;
     const ratio = reducedRatioForImage(sourceRatioImageForNode(activeComposerNode() || selectedNode()));
-    if(!ratio) return;
+    if(!ratio){
+        if(!prefix) settings.customRatio=settings.customRatioWidth=settings.customRatioHeight='';
+        return;
+    }
     const customKey = prefix ? `${prefix}CustomRatio` : 'customRatio';
     const wKey = prefix ? `${prefix}CustomRatioWidth` : 'customRatioWidth';
     const hKey = prefix ? `${prefix}CustomRatioHeight` : 'customRatioHeight';
@@ -3253,7 +3281,7 @@ function renderRatioControl(prefix='', includeSource=false){
 }
 function renderResolutionControl(prefix=''){
     const resKey = prefix ? `${prefix}Resolution` : 'resolution';
-    const options = (!prefix && settings.engine === 'api' && GptImage26.isModel(settings.model)) ? ['1k','2k','4k'] : (!prefix && settings.engine === 'api') ? ['auto','1k','2k','4k','custom'] : ['1k','2k','4k','custom'];
+    const options = nano3 ? ['1k','2k','4k','8k'] : (!prefix && settings.engine === 'api' && GptImage26.isModel(settings.model)) ? ['1k','2k','4k'] : (!prefix && settings.engine === 'api') ? ['auto','1k','2k','4k','custom'] : ['1k','2k','4k','custom'];
     const current = settings[resKey] || ((!prefix && settings.engine === 'api') ? defaultSmartApiResolution(settings.model) : '1k');
     const allowAuto = !prefix && settings.engine === 'api' && settings.apiKind !== 'video' && isGptImageAutoSizeModel(settings.model);
     return `<div class="smart-control resolution-control">
@@ -3271,7 +3299,7 @@ function sizePickerScope(prefix=''){
     const ratioKey = prefix ? `${prefix}Ratio` : 'ratio';
     const value = settings[resKey] || ((!prefix && settings.engine === 'api') ? defaultSmartApiResolution(settings.model) : '1k');
     if(value === 'auto' || (!prefix && isGptImageExtModel(settings.model) && settings[ratioKey] === 'auto')) return 'auto';
-    if(value === 'custom' || settings[ratioKey] === 'custom') return 'custom';
+    if(value === 'custom' || (settings[ratioKey] === 'custom' && (prefix || !isGptImageExtModel(settings.model) && !smartNano3()))) return 'custom';
     return 'preset';
 }
 function sizePickerDefaultResolution(prefix=''){
@@ -3279,6 +3307,10 @@ function sizePickerDefaultResolution(prefix=''){
     return value === 'auto' ? '1k' : value;
 }
 function sizePickerLabel(prefix=''){
+    if(!prefix && settings.ratio==='source') return '适配图'+(CanvasRatio.index(settings)+1)+' · '+resolutionLabel();
+    if(!prefix && smartNano3()){
+        try{return (settings.ratio==='auto'?'自动':CanvasRatio.nanoParams(settings,API_RATIO_VALUES).size)+' · '+resolutionLabel();}catch{return '选择比例';}
+    }
     if(!prefix && settings.apiKind !== 'video' && GptImage26.isModel(settings.model)){
         try{return `${GptImage26.params(settings).size} · ${GptImage26.params(settings).resolution.toUpperCase()}`;}catch(_){return '适配输入 · 1K';}
     }
@@ -3303,17 +3335,19 @@ function renderSizePickerControl(prefix='', includeSource=false){
     if(settings[ratioKey] === 'source') applySourceRatioToSettings(prefix);
     const ext = !prefix && settings.engine === 'api' && settings.apiKind !== 'video' && isGptImageExtModel(settings.model);
     const scope = sizePickerScope(prefix);
+    const nano3 = !prefix && settings.engine==='api' && smartNano3();
     const nano2 = !prefix && settings.engine === 'api' && isApimartProviderId(settings.provider_id) && isApimartNanoBanana2Model(settings.model);
-    const options = (!prefix && settings.engine === 'api' && GptImage26.isModel(settings.model)) ? ['1k','2k','4k'] : (!prefix && settings.engine === 'api') ? (nano2 ? ['0.5k','1k','2k','4k'] : ['auto','1k','2k','4k']) : ['1k','2k','4k'];
+    const options = nano3 ? ['1k','2k','4k','8k'] : (!prefix && settings.engine === 'api' && GptImage26.isModel(settings.model)) ? ['1k','2k','4k'] : (!prefix && settings.engine === 'api') ? (nano2 ? ['0.5k','1k','2k','4k'] : ['auto','1k','2k','4k']) : ['1k','2k','4k'];
     const currentRes = settings[resKey] || ((!prefix && settings.engine === 'api') ? defaultSmartApiResolution(settings.model) : '1k');
     const currentRatio = settings[ratioKey] || 'square';
     const currentCustomRatio = settings[customRatioKey] || (currentRatio === 'source' ? sourceImageRatioLabel(prefix) : '');
     const allowAuto = !prefix && settings.engine === 'api' && settings.apiKind !== 'video' && (isGptImageAutoSizeModel(settings.model) || ext);
     const ratios = [
         ['square','1:1','正方形'], ['portrait','2:3','竖图'], ['landscape','3:2','横图'], ['portrait43','3:4','竖图'], ['landscape43','4:3','横图'],
-        ['story','9:16','竖屏'], ['wide','16:9','宽屏'], ['ultrawide','21:9','超宽'], ...(!ext ? [['ultratall','9:21','超竖']] : []),
-        ...(ext ? [['auto','自动','自动比例'],['5:4','5:4','横图'],['4:5','4:5','竖图']] : []),
-        ...(includeSource ? [['source', sourceImageRatioLabel(prefix) || '原图', '适配输入']] : [])
+        ['story','9:16','竖屏'], ['wide','16:9','宽屏'], ['ultrawide','21:9','超宽'], ...(!ext && !nano3 ? [['ultratall','9:21','超竖']] : []),
+        ...(nano3 ? ['1:4','4:1','1:8','8:1'].map(v=>[v,v,v.startsWith('1:')?'竖图':'横图']) : []),
+        ...(ext || nano3 ? [['custom','自定义','宽高比'],['auto','自动','自动比例'],['5:4','5:4','横图'],['4:5','4:5','竖图']] : []),
+        ...(includeSource ? [['source', '适配比例', sourceImageRatioLabel(prefix) || '按图']] : [])
     ];
     const wKey = prefix ? `${prefix}CustomWidth` : 'customWidth';
     const hKey = prefix ? `${prefix}CustomHeight` : 'customHeight';
@@ -3322,10 +3356,10 @@ function renderSizePickerControl(prefix='', includeSource=false){
         <div class="smart-popover size-picker-popover">
             <div class="size-picker-head">
                 <div class="smart-popover-title">尺寸选择</div>
-                <div class="size-picker-scope">
+                <div class="size-picker-scope" ${nano3 ? 'style="display:none"' : ''}>
                     <button type="button" class="${scope === 'auto' ? 'active' : ''}" data-size-scope="auto" data-size-prefix="${escapeHtml(prefix)}" ${allowAuto ? '' : 'disabled'}>自动</button>
                     <button type="button" class="${scope === 'preset' ? 'active' : ''}" data-size-scope="preset" data-size-prefix="${escapeHtml(prefix)}">系统参数</button>
-                    <button type="button" class="${scope === 'custom' ? 'active' : ''}" data-size-scope="custom" data-size-prefix="${escapeHtml(prefix)}">自定义</button>
+                    <button type="button" class="${scope === 'custom' ? 'active' : ''}" data-size-scope="custom" ${nano3 ? 'disabled title="该模型请在系统参数中自定义比例"' : ''} data-size-prefix="${escapeHtml(prefix)}">自定义</button>
                 </div>
             </div>
             ${scope === 'auto' ? `<div class="size-picker-pane size-picker-auto"><div class="size-picker-note"><strong>自动尺寸</strong><span>使用模型默认尺寸，或由支持自动尺寸的模型自行决定。</span></div>${ext ? `<div class="size-picker-list">${['1k','2k','4k'].map(value => `<button type="button" class="size-picker-option ${value === currentRes ? 'active' : ''}" data-smart-param="${resKey}" data-smart-value="${value}"><span>${value.toUpperCase()}</span></button>`).join('')}</div>` : ''}</div>` : ''}
@@ -3334,9 +3368,10 @@ function renderSizePickerControl(prefix='', includeSource=false){
                     ${ratios.map(([value, label, sub]) => `<button type="button" class="size-picker-option ${value === currentRatio ? 'active' : ''}" data-smart-param="${ratioKey}" data-smart-value="${escapeHtml(value)}"><span>${escapeHtml(label)}</span><small>${escapeHtml(sub)}</small></button>`).join('')}
                 </div>
                 <div class="size-picker-list">
-                    ${options.filter(v => v !== 'auto').map(value => `<button type="button" class="size-picker-option ${value === currentRes ? 'active' : ''}" data-smart-param="${resKey}" data-smart-value="${value}"><span>${value.toUpperCase()}</span><small>${escapeHtml(ext && currentRatio === 'auto' ? 'auto' : apiImageSize(ext && ['5:4','4:5'].includes(currentRatio) ? 'custom' : currentRatio, value, ext && ['5:4','4:5'].includes(currentRatio) ? currentRatio : currentCustomRatio, '') || '')}</small></button>`).join('')}
+                    ${options.filter(v => v !== 'auto').map(value => `<button type="button" class="size-picker-option ${value === currentRes ? 'active' : ''}" data-smart-param="${resKey}" data-smart-value="${value}"><span>${value.toUpperCase()}</span><small>${escapeHtml(nano3 ? (currentRatio==='auto'?'自动比例':currentRatio==='source'?'按图适配':API_RATIO_VALUES[currentRatio] || currentCustomRatio && currentRatio==='custom' && currentCustomRatio || currentRatio) : ext && currentRatio === 'auto' ? 'auto' : apiImageSize(ext && ['5:4','4:5'].includes(currentRatio) ? 'custom' : currentRatio, value, ext && ['5:4','4:5'].includes(currentRatio) ? currentRatio : currentCustomRatio, '') || '')}</small></button>`).join('')}
                 </div>
             </div>` : ''}
+            ${scope==='preset' && includeSource ? smartRatioDetails() : ''}
             ${scope === 'custom' ? `<div class="size-picker-pane size-picker-custom">
                 <div class="size-custom-box">
                     <div class="size-custom-title">自定义分辨率</div>
@@ -3730,8 +3765,8 @@ function smartComfyRandomValue(field){
     return Math.floor(value);
 }
 function setDynamicSetting(key, value){
-    const numericKeys = new Set(['count','width','height','videoDuration','enhanceStrength','enhanceUpscaleRes','editUpscaleRes','customRatioWidth','customRatioHeight','customWidth','customHeight','msCustomRatioWidth','msCustomRatioHeight','msCustomWidth','msCustomHeight','outputCompression']);
-    const layoutKeys = new Set(['provider_id','model','resolution','ratio','outputFormat','imageVersion','complexity','svgModel','svgEffort','msgenModel','msCustomModel','msResolution','msRatio','videoProvider','videoModel','videoAspect','videoResolution','comfyMode','comfyWorkflow','quality','count','enhanceUpscaleRes','editUpscaleRes','jimengUpscaleRes','rhConfigKey','rhPayment','rhInstanceType']);
+    const numericKeys = new Set(['sourceRatioImageIndex','count','width','height','videoDuration','enhanceStrength','enhanceUpscaleRes','editUpscaleRes','customRatioWidth','customRatioHeight','customWidth','customHeight','msCustomRatioWidth','msCustomRatioHeight','msCustomWidth','msCustomHeight','outputCompression']);
+    const layoutKeys = new Set(['sourceRatioImageIndex','provider_id','model','resolution','ratio','outputFormat','imageVersion','complexity','svgModel','svgEffort','msgenModel','msCustomModel','msResolution','msRatio','videoProvider','videoModel','videoAspect','videoResolution','comfyMode','comfyWorkflow','quality','count','enhanceUpscaleRes','editUpscaleRes','jimengUpscaleRes','rhConfigKey','rhPayment','rhInstanceType']);
     settings[key] = numericKeys.has(key) && value !== '' ? Number(value) : value;
     if(GptImage26.isModel(settings.model) && key === 'outputFormat' && value === 'gif'){settings.ratio='auto';}
     if(key === 'videoAspect') settings.flashAspectChosen = true;
@@ -3748,7 +3783,14 @@ function setDynamicSetting(key, value){
         if(settings.resolution === 'custom') settings.ratio = '';
         else if(!settings.ratio) settings.ratio = 'square';
     }
-    if(key === 'ratio') applySourceRatioToSettings('');
+    if(key === 'ratio' || key==='sourceRatioImageIndex') applySourceRatioToSettings('');
+    if(key==='model'){
+        if(!smartNano3() && settings.resolution==='8k') settings.resolution='1k';
+        if(smartNano3() && settings.resolution==='custom') settings.resolution='1k';
+        if(!smartNano3() && ['1:4','4:1','1:8','8:1'].includes(settings.ratio)) settings.ratio='square';
+        if(!smartNano3() && !isGptImageExtModel(settings.model) && ['auto','5:4','4:5'].includes(settings.ratio)) settings.ratio='square';
+        if(smartNano3() && settings.ratio==='ultratall') settings.ratio='story';
+    }
     if(key === 'msResolution'){
         if(settings.msResolution === 'custom') settings.msRatio = '';
         else if(!settings.msRatio) settings.msRatio = 'square';
@@ -3835,6 +3877,7 @@ function bindDynamicParams(){
             scheduleSave();
         };
     });
+    updateSmartRatioPreview();
     dynamicParams.querySelectorAll('[data-smart-param]').forEach(btn => {
         btn.onclick = event => {
             event.preventDefault();
@@ -3877,6 +3920,7 @@ function bindDynamicParams(){
         input.oninput = input.onchange = event => {
             event?.stopPropagation?.();
             setDynamicSetting(input.dataset.param, input.value);
+            if(['customRatioWidth','customRatioHeight'].includes(input.dataset.param)) updateSmartRatioPreview();
             if(input.dataset.param === 'videoDuration' && event?.type === 'change') renderDynamicParams();
         };
     });
@@ -6990,7 +7034,7 @@ function smartRunSnapshot(node, prompt, refs=[], kind='image'){
         settings:settingsSnapshot,
         prompt:prompt || '',
         refs:(refs || []).map(ref => ({url:ref.url || '', name:ref.name || 'image', kind:ref.kind || ''})).filter(ref => ref.url),
-        size: kind === 'image' && isApiLikeEngine(settingsSnapshot.engine) ? sizeForRun(settingsSnapshot) : ''
+        size: kind === 'image' && isApiLikeEngine(settingsSnapshot.engine) ? previewRequestSize(settingsSnapshot) : ''
     };
 }
 function addSmartGenerationLog({run, outputs=[], runMs=0, error=''}) {
@@ -13964,7 +14008,11 @@ async function handleSmartImageDropPayload(payload, targetId='', opts={}){
         toast(e.message || tr('smart.toastUploadFail'));
     }
 }
+function previewRequestSize(s=settings){
+    try { return sizeForRun(s); } catch { return ''; }
+}
 function sizeForRun(sourceSettings=settings){
+    if(sourceSettings.engine==='api' && smartNano3(sourceSettings)) return CanvasRatio.nanoParams(sourceSettings,API_RATIO_VALUES).size;
     if(sourceSettings.engine === 'api' && isGptImageExtModel(sourceSettings.model)) return extImageParams(sourceSettings).size;
     const fallbackResolution = sourceSettings.engine === 'api' && isGptImageAutoSizeModel(sourceSettings.model)
         ? defaultSmartApiResolution(sourceSettings.model)
@@ -13983,7 +14031,7 @@ function expectedOutputSize(){
 
     const sizeStr = settings.engine === 'modelscope'
         ? apiImageSize(settings.msRatio || 'square', settings.msResolution || '1k', settings.msCustomRatio || '', settings.msCustomSize || '')
-        : sizeForRun();
+        : previewRequestSize();
     const parsed = parseSizeValue(sizeStr);
     if(parsed){
         return {w: Number(parsed.width) || 1024, h: Number(parsed.height) || 1024};
@@ -13992,7 +14040,7 @@ function expectedOutputSize(){
 }
 function explicitRequestOutputSizeForPending(){
     if(isApiLikeEngine(settings.engine) && settings.apiKind !== 'video'){
-        const parsed = parseSizeValue(sizeForRun());
+        const parsed = parseSizeValue(previewRequestSize());
         if(parsed) return {w:Number(parsed.width) || 1024, h:Number(parsed.height) || 1024};
     }
     if(settings.engine === 'modelscope'){
@@ -16768,14 +16816,9 @@ async function runApiGeneration(prompt, refs, runSettings=settings){
     const count = Math.max(1, Math.min(8, Number(runSettings.count || 1)));
     const providerId = runSettings.provider_id;
     const model = runSettings.model;
-    if(isGptImageExtModel(model) && runSettings.ratio === 'source'){
-        const currentRefs=imageRefsOnly(refs);
-        runSettings={...runSettings, customRatio:currentRefs.length ? '' : '1:1', customRatioWidth:'', customRatioHeight:''};
-        const ref=currentRefs[0];
-        if(ref?.url){
-            try{ const dims=await loadSmartOriginalImageDimensions(ref.url); if(dims?.w && dims?.h) runSettings.customRatio=`${dims.w}:${dims.h}`; }
-            catch(_){}
-        }
+    if(runSettings.ratio === 'source'){
+        const parts=await CanvasRatio.read(runSettings,imageRefsOnly(refs),loadSmartOriginalImageDimensions);
+        runSettings={...runSettings,...parts};
     }
     const extParams = isGptImageExtModel(model) ? extImageParams(runSettings, imageRefsOnly(refs)) : null;
     const isGpt25 = isApimartProviderId(providerId) && isApimartGptImage25Model(model);
@@ -16790,6 +16833,9 @@ async function runApiGeneration(prompt, refs, runSettings=settings){
         n:1,
         reference_images:imageRefsOnly(refs).slice(0, imageReferenceLimitForModel(model, providerId))
     };
+    if(smartNano3(runSettings)){
+        Object.assign(payload,CanvasRatio.nanoParams(runSettings,API_RATIO_VALUES,imageRefsOnly(refs).length));
+    }
     if(extParams){
         Object.assign(payload, extParams, {reference_images:imageRefsOnly(refs)});
         if(!GptImage26.isModel(model)) delete payload.quality;

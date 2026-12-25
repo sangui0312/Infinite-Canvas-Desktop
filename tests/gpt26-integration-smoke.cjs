@@ -34,6 +34,7 @@ async function main(){
     assert.equal(await js(`document.querySelector('.quality-select').options.length`),6);
     const mapping=await js(`(async()=>{const gen=nodes.find(n=>n.id==='gen');gen.ratio='source';const values=[];for(const name of ['landscape','square','portrait'])values.push(await generatorSizeForRun(gen,[{url:'/api/storage-files/generated/'+name+'.png',kind:'image'}]));return values;})()`);
     assert.deepEqual(mapping,['4:3','1:1','9:16']);
+    assert.equal(await js(`generatorSizeForRun({...nodes.find(n=>n.id==='gen'),model:'nano-banana-3-ext',ratio:'source',sourceRatioImageIndex:1},[{url:'a',natural_w:1,natural_h:1},{url:'b',natural_w:400,natural_h:100}])`),'4:1');
     await js(`nodes.find(n=>n.id==='gen').ratio='portrait43';render();void 0`);
     fs.writeFileSync(path.join(root,'.test-data/gpt26-classic-ui.png'),(await win.webContents.capturePage()).toPNG());
     await win.loadURL(base+'/static/smart-canvas.html?id=gpt26-smart');
@@ -45,6 +46,10 @@ async function main(){
     assert.equal(await js('fixtureTaskIds.length'),4);
     let report;for(let i=0;i<100;i++){report=await(await fetch(base+'/__gpt26_fixture')).json();if(report.posts.length===4)break;await delay(100);}assert.equal(report.posts.length,4);
     for(const body of report.posts)assert.deepEqual([body.model,body.size,body.n,body.version,body.quality,body.complexity],['gpt-image-2.6-ext','3:4',1,'sunburst','max','high']);
+    assert.equal(await js(`(async()=>{try{await runApiGeneration('fixture',[],{...settings,ratio:'source',sourceRatioImageIndex:1});}catch(e){return e.message.includes('图2');}})()`),true);
+    await js(`(async()=>{for(const ratio of ['auto','custom']) await runApiGeneration('fixture '+ratio,[],{...settings,model:'nano-banana-3-ext',count:1,ratio,customRatio:'401:100',resolution:'8k'});})()`);
+    for(let i=0;i<100;i++){report=await(await fetch(base+'/__gpt26_fixture')).json();if(report.posts.length>=6)break;await delay(100);}
+    assert.deepEqual(report.posts.slice(4).map(b=>[b.aspect_ratio,b.resolution,'size' in b]).sort(),[['4:1','8K',false],['auto','8K',false]]);
     await wait(`fixtureTaskIds.length===4`,'task capture');
     await js(`(async()=>{window.fixtureMedia={};for(const format of ['svg','gif']){const request=await runApiGeneration('fixture '+format,[],{...settings,count:1,ratio:'auto',resolution:'1k',outputFormat:format,svgModel:format==='svg'?'gpt-4.1-mini':''});let data;for(let i=0;i<100;i++){data=await fetch('/api/canvas-image-tasks/'+request.taskIds[0]).then(r=>r.json());if(data.status==='succeeded')break;await new Promise(resolve=>setTimeout(resolve,30));}if(data.status!=='succeeded')throw Error(JSON.stringify(data));const url=data.result.images[0];const image=new Image();image.src=url;await image.decode();fixtureMedia[format]={url,width:image.naturalWidth,height:image.naturalHeight};}})()`);
     assert.ok((await js('fixtureMedia.svg.url')).endsWith('.svg'));
@@ -65,6 +70,10 @@ async function main(){
     console.log('SMART_LAYOUT',await js(`JSON.stringify({nodes:nodes.map(n=>({id:n.id,x:n.x,y:n.y})),selection:selectedId,composer:(()=>{const e=document.getElementById('composer'),r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,visible:getComputedStyle(e).visibility,opacity:getComputedStyle(e).opacity};})()})`));
     fs.writeFileSync(path.join(root,'.test-data/gpt26-smart-ui.png'),(await win.webContents.capturePage()).toPNG());
     await js(`saveCanvas();void 0`);
+    await js(`setDynamicSetting('model','nano-banana-3-ext');setDynamicSetting('ratio','source');renderDynamicParams();void 0`);
+    assert.equal(await js(`dynamicParams.querySelectorAll('[data-smart-value="8k"]').length`),1);
+    assert.equal(await js(`dynamicParams.querySelector('[data-param="sourceRatioImageIndex"]').value`),'0');
+    await wait(`dynamicParams.querySelector('.ratio-preview')?.textContent.includes('提交 9:16')`,'Nano source preview');
     await win.loadURL(base+'/static/gpt-chat.html');
     await wait(`typeof activeImageModel!=='undefined' && activeImageModel==='gpt-image-2.6-ext'`,'chat load');
     await wait(`Boolean(document.querySelector('#chatExt26Controls [data-param="outputFormat"]'))`,'chat controls');
