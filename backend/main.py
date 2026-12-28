@@ -1971,6 +1971,8 @@ CANVAS_TASKS: Dict[str, Dict[str, Any]] = {}
 CANVAS_TASK_LOCK = Lock()
 
 class CanvasVideoRequest(BaseModel):
+    generation_type: str = "auto"
+    document_urls: List[str] = []
     return_task_id: bool = False
     prompt: str = Field(min_length=1, max_length=max(7000, VIDEO_PROMPT_MAX_LENGTH))
     provider_id: str = "comfly"
@@ -13830,6 +13832,84 @@ async def canvas_video_task_query(payload: CanvasVideoTaskQuery):
         raise HTTPException(502, video_transport_error_detail(exc, "轮询", payload.task_id, provider)) from exc
 
 
+async def muse_video_body(client, provider, payload):
+    mode = payload.generation_type
+    images = [ref.url for ref in payload.images]
+    videos, audios, docs = payload.videos, payload.audios, payload.document_urls
+    count = len(images) + len(videos) + len(audios) + len(docs)
+    if not payload.prompt.strip():
+        raise HTTPException(400, "Muse 需要提示词。")
+    if mode not in ("auto", "text_to_video", "frame", "first_last", "reference", "video_to_video", "edit", "extend"):
+        raise HTTPException(400, "Muse 任务类型无效。")
+    if mode == "text_to_video" and count:
+        raise HTTPException(400, "Muse 文生视频不能附带素材。")
+    if mode == "reference" and not count:
+        raise HTTPException(400, "Muse 全能参考至少需要一项素材。")
+    if mode in ("edit", "extend", "video_to_video") and not videos:
+        raise HTTPException(400, "Muse 编辑、续拍或视频转视频需要源视频。")
+    if mode == "frame" and (len(images) != 1 or videos):
+        raise HTTPException(400, "首帧模式需要一张图片且不接受视频。")
+    if mode == "first_last" and (len(images) < 2 or videos):
+        raise HTTPException(400, "首尾帧需要至少两张图片且不接受视频。")
+    if count > 30:
+        raise HTTPException(400, "Muse 最多支持 30 个附件。")
+    if any(not re.fullmatch(r"https?://[^/\s]+/[^\s]+", url) for url in docs):
+        raise HTTPException(400, "请填写可公开访问的 PDF 链接。")
+    fields = payload.model_fields_set
+    duration = payload.duration if "duration" in fields else 10
+    ratio = payload.aspect_ratio if "aspect_ratio" in fields else "auto"
+    if duration != -1 and not 4 <= duration <= 30:
+        raise HTTPException(400, "Muse 时长须为 4–30 秒或自动。")
+    if ratio not in ("auto","1:1","16:9","9:16","4:3","3:4","3:2","2:3","21:9"):
+        raise HTTPException(400, "Muse 不支持该画幅，请重新选择。")
+    if payload.resolution.lower() not in ("", "auto", "720p") or payload.output_format != "mp4":
+        raise HTTPException(400, "Muse 仅支持 720P 或自动，输出 MP4。")
+    body = dict(model=payload.model, prompt=payload.prompt.strip(), aspect_ratio=ratio,
+                duration="auto" if duration == -1 else duration, resolution=payload.resolution.lower() or "720p",
+                generate_audio=payload.generate_audio if "generate_audio" in fields else True)
+    if mode != "auto":
+        body["generation_type"] = mode
+    if payload.nsfw_check:
+        body["nsfw_check"] = True
+    groups = [("image_urls", images, "图片", 20, 200, upload_image_for_apimart),
+              ("video_urls", videos, "视频", 5, 40, upload_video_for_apimart),
+              ("audio_urls", audios, "音频", 5, 32, upload_audio_for_apimart),
+              ("document_urls", docs, "PDF", 10, 32, None)]
+    total = 0
+    for key, urls, label, limit, mb, upload in groups:
+        if len(urls) > limit:
+            raise HTTPException(400, f"Muse {label}最多 {limit} 个。")
+        for url in urls:
+            if not url.strip() or url.startswith("asset://"):
+                raise HTTPException(400, f"Muse {label}需要有效素材，不能使用私域素材 ID。")
+            if url.startswith(("https://", "http://")):
+                continue
+            if url.startswith("data:"):
+                try:
+                    size = len(base64.b64decode(url.split(",", 1)[1], validate=True))
+                except (ValueError, IndexError):
+                    raise HTTPException(400, f"Muse {label}数据无效。")
+            else:
+                path = output_file_from_url(url)
+                if not path or not os.path.isfile(path):
+                    raise HTTPException(400, f"Muse {label}文件不存在。")
+                size = os.path.getsize(path)
+                if key == "video_urls" and (await asyncio.to_thread(probe_local_video_duration_seconds, url) or 0) > 120:
+                    raise HTTPException(400, "Muse 单段参考视频不能超过 120 秒。")
+            if not 0 < size <= mb * 1024**2:
+                raise HTTPException(400, f"Muse {label}不能为空且单个不能超过 {mb} MiB。")
+            total += size
+    if total > 200 * 1024**2:
+        raise HTTPException(400, "Muse 附件合计不能超过 200 MiB。")
+    for key, urls, label, _, _, upload in groups:
+        for url in urls:
+            link = url if not upload or url.startswith(("https://","http://","data:")) else await upload(client, provider, url)
+            if not str(link).startswith(("https://","http://","data:")):
+                raise HTTPException(400, f"Muse {label}上传失败，已停止提交。")
+            body.setdefault(key, []).append(link)
+    return body
+
+
 @app.post('/api/canvas-video')
 async def canvas_video(payload: CanvasVideoRequest):
     provider = get_api_provider(payload.provider_id)
@@ -13850,6 +13930,7 @@ async def canvas_video(payload: CanvasVideoRequest):
     requested_model = selected_model(payload.model, 'agnes-video-v2.0' if is_agnes else 'veo3-fast')
     flash_model = requested_model.lower().removeprefix('doubao-')
     is_flash26 = flash_model == 'seedance-2-6-flash'
+    is_muse = is_apimart and requested_model.lower() in ("muse-video-2-ext", "muse-video-ext")
     is_seedance_flash = is_apimart and (is_flash26 or flash_model == 'seedance-2-5-flash')
     flash_mode = str(payload.omni_reference_task_type or 'auto').strip().lower()
     if is_seedance_flash:
@@ -13943,7 +14024,9 @@ async def canvas_video(payload: CanvasVideoRequest):
             raise HTTPException(status_code=502, detail=f'请求上游视频接口失败：{exc}') from exc
     try:
         async with httpx.AsyncClient(timeout=VIDEO_POLL_TIMEOUT) as client:
-            if is_apimart:
+            if is_muse:
+                body = await muse_video_body(client, provider, payload)
+            elif is_apimart:
                 image_with_roles = []
                 invalid_images = []
                 video_payload = []
@@ -14140,7 +14223,10 @@ async def canvas_video(payload: CanvasVideoRequest):
             for (idx, candidate_url) in enumerate(submit_urls):
                 submit_url = candidate_url
                 is_last = idx == total_candidates - 1
-                response = await post_with_overload_retry(client, submit_url, headers=api_headers(provider=provider), json=body)
+                headers = api_headers(provider=provider)
+                if is_muse:
+                    headers = {**headers, "Idempotency-Key": uuid.uuid4().hex}
+                response = await post_with_overload_retry(client, submit_url, headers=headers, json=body)
                 last_response = response
                 if response.status_code >= 400:
                     endpoint_missing = response.status_code in (404, 405) or (not AGENT_SUBMISSION_OBSERVER.get() and looks_like_html_response(response.text))

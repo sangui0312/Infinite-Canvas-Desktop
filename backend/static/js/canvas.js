@@ -9971,6 +9971,11 @@ function renderVideoBody(node){
         };
     });
     const list = wrap.querySelector('.video-img-list');
+    if(MuseVideo.matches(node.apiProvider,node.model)){
+        const group=wrap.querySelector('.gen-settings');
+        group.replaceChildren(providerSelect.parentElement);
+        MuseVideo.mount(group,node,false,scheduleSave);
+    }
     renderVideoImageInputs(list, node, mediaInputs);
     renderPromptPreview(wrap.querySelector('.prompt-list'), promptInputs);
     wrap.querySelector('.gen-btn').onclick = e => { e.stopPropagation(); runCanvasGenerate(node.id); };
@@ -10642,7 +10647,8 @@ async function runVideoNode(nodeId, opts={}){
     if(!prompt){ alert(tr('canvas.videoNeedsPrompt')); return; }
     let duration = Math.max(1, Math.min(60, Number(node.duration) || 5));
     const effective = isApimartSeedanceFlash(node.apiProvider,node.model) ? SeedanceFlashOptions.defaults(node,manualVideoUrlForNode(node) || videoRefs.length) : {};
-    if(!effective.modelDuration && node.videoDurationMode !== 'manual'){
+    const muse=MuseVideo.matches(node.apiProvider,node.model);
+    if(!muse && !effective.modelDuration && node.videoDurationMode !== 'manual'){
         const durationRef = manualVideoUrlForNode(node) || videoRefs[0] || '';
         if(durationRef) duration = await canvasAutoVideoDuration(durationRef, duration, videoRefs[0]?.name || 'video');
         if(duration !== Number(node.duration || 5)){
@@ -10687,6 +10693,8 @@ async function runVideoNode(nodeId, opts={}){
                 multimodal:Boolean(node.multimodal),
                 ...(isCanvasH3Video(node) ? {use_frame_roles:Boolean(node.useFrameRoles)} : {}),
                 return_last_frame:Boolean(node.returnLastFrame)
+                ,...(muse ? MuseVideo.payload(node,false,mediaRefs.filter(r=>r.url && mediaKindForRef(r)==='image'),
+                    manualVideoUrlForNode(node)?[manualVideoUrlForNode(node)]:videoRefs.map(r=>tempShUploadedUrlForNode(node,r.url)),audioRefs.map(r=>r.url)) : {})
                 ,...(flash ? {...SeedanceFlashOptions.payload(node,inputs),omni_reference_task_type:node.videoFlashMode || 'auto'} : {})
             })
         }, {cascadeTargetId}).then(async r => { if(!r.ok) throw new Error(await responseErrorMessage(r, tr('canvas.videoFailed'))); return r.json(); });

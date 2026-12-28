@@ -350,6 +350,7 @@ let settings = {
     videoWatermark:false,
     videoCameraFixed:false,
     videoGenerateAudio:true,
+    museMode:'auto',museDuration:'10',museRatio:'auto',museResolution:'720p',museDocs:'',museCheck:false,
     videoMultimodal:true,
     _videoMultimodalUserSet:false,
     videoUseFrameRoles:false,
@@ -2984,6 +2985,11 @@ function renderApiVideoParams(){
     if(!settings.videoModel || !models.includes(settings.videoModel)) settings.videoModel = models[0] || 'veo3-fast';
     if(isSmartH3Video() && settings.videoModel.toLowerCase()==='minimax-h3-max' && settings.videoResolution==='1080p') settings.videoWatermark=false;
     const flash = isApimartSeedanceFlash(settings.videoProvider, settings.videoModel);
+    if(MuseVideo.matches(settings.videoProvider,settings.videoModel)){
+        dynamicParams.innerHTML=renderVideoProviderControl(providers)+renderVideoModelControl(models);
+        MuseVideo.mount(dynamicParams,settings,true,()=>{persistActiveSmartSettings();scheduleSave();});
+        return;
+    }
     const secondaryToggles = `${!isSmartH3Video() ? renderVideoToggleControl('videoEnableUpsample', tr('smart.videoUpsample')) : ''}
         ${!isSmartH3Video() ? renderVideoToggleControl('videoCameraFixed', tr('smart.videoCameraFixed')) : ''}
         ${renderVideoToggleControl('videoWatermark', tr('smart.videoWatermark'))}`;
@@ -16879,7 +16885,8 @@ async function runApiVideoGeneration(prompt, refs, runSettings=settings, returnT
     if(!runSettings.videoModel) throw new Error(tr('smart.errNoVideoModel'));
     try {
         const uploadedRefs = applyUploadedUrlsToSmartRefs(refs, runSettings);
-        const trustedMode = Boolean(runSettings.videoTrustedAsset);
+        const muse=MuseVideo.matches(runSettings.videoProvider,runSettings.videoModel);
+        const trustedMode = !muse && Boolean(runSettings.videoTrustedAsset);
         const trustedSource = trustedMode ? (['library','cloud','manual'].includes(runSettings.videoTrustedSource) ? runSettings.videoTrustedSource : 'library') : 'none';
         // 仅「素材库链接」来源才走 asset:// 认证地址 + 后端可信素材路由；上传云端/手动网址走普通直链。
         const useAssetUris = trustedSource === 'library';
@@ -16909,7 +16916,7 @@ async function runApiVideoGeneration(prompt, refs, runSettings=settings, returnT
         const refVideos = manualVideo ? manualSmartMediaLinks(runSettings).map(item => item.url).filter(Boolean) : videoRefItems.map(ref => effUrl(ref)).filter(Boolean);
         const flash = isApimartSeedanceFlash(runSettings.videoProvider, runSettings.videoModel);
         const defaults = flash ? SeedanceFlashOptions.defaults(runSettings,refVideos.length) : {};
-        const duration = flash && (defaults.modelDuration || runSettings.videoFlashMode === 'edit' || runSettings.videoDurationMode === 'model') ? -1 : await smartAutoVideoDuration(videoRefItems, runSettings, manualVideo);
+        const duration = muse ? 10 : flash && (defaults.modelDuration || runSettings.videoFlashMode === 'edit' || runSettings.videoDurationMode === 'model') ? -1 : await smartAutoVideoDuration(videoRefItems, runSettings, manualVideo);
         const refAudios = audioRefsOnly(uploadedRefs).map(ref => effUrl(ref)).filter(Boolean);
         if(mismatchedAsset) toast('部分认证素材属于其它平台，已回退为普通素材。切换到对应平台的视频接口才能用 asset:// 认证地址。');
         const payload = {
@@ -16938,6 +16945,8 @@ async function runApiVideoGeneration(prompt, refs, runSettings=settings, returnT
             SeedanceFlashOptions.validate(runSettings,inputs,duration,payload.resolution);
             Object.assign(payload, SeedanceFlashOptions.payload(runSettings,inputs), {omni_reference_task_type:runSettings.videoFlashMode || 'auto'});
         }
+        if(muse) Object.assign(payload,MuseVideo.payload(runSettings,true,
+            uploadedRefs.filter(r=>r.url && mediaKindForItem(r)==='image'),refVideos,refAudios));
         if(isSmartH3Video(runSettings)) MiniMaxVideo.validate(runSettings.videoModel,payload,{images:refImages,videos:refVideos,audios:refAudios});
         const result = await fetch('/api/canvas-video', {
             method:'POST',

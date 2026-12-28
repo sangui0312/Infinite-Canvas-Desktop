@@ -32,6 +32,7 @@ async function main(){
     await wait(`typeof nodes!=='undefined' && nodes.some(n=>n.id==='gen')`,'classic load');
     await wait(`Boolean(document.querySelector('.ext26-controls [data-param="outputFormat"]'))`,'classic controls');
     assert.equal(await js(`document.querySelector('.quality-select').options.length`),6);
+    assert.deepEqual(await js(`(()=>{const n={id:'muse',type:'video',model:'muse-video-2-ext',apiProvider:'apimart',generateAudio:true};const wrap=renderVideoBody(n);const ui=wrap.querySelector('.muse-controls');ui.querySelector('button').click();return [...Array.from(ui.querySelectorAll('select'),e=>e.value),n.generateAudio,!!wrap.querySelector('.video-flash-mode')];})()`),['auto','10','auto','720p',false,false]);
     const mapping=await js(`(async()=>{const gen=nodes.find(n=>n.id==='gen');gen.ratio='source';const values=[];for(const name of ['landscape','square','portrait'])values.push(await generatorSizeForRun(gen,[{url:'/api/storage-files/generated/'+name+'.png',kind:'image'}]));return values;})()`);
     assert.deepEqual(mapping,['4:3','1:1','9:16']);
     assert.equal(await js(`generatorSizeForRun({...nodes.find(n=>n.id==='gen'),model:'nano-banana-3-ext',ratio:'source',sourceRatioImageIndex:1},[{url:'a',natural_w:1,natural_h:1},{url:'b',natural_w:400,natural_h:100}])`),'4:1');
@@ -74,6 +75,7 @@ async function main(){
     assert.equal(await js(`dynamicParams.querySelectorAll('[data-smart-value="8k"]').length`),1);
     assert.equal(await js(`dynamicParams.querySelector('[data-param="sourceRatioImageIndex"]').value`),'0');
     await wait(`dynamicParams.querySelector('.ratio-preview')?.textContent.includes('提交 9:16')`,'Nano source preview');
+    assert.deepEqual(await js(`(()=>{Object.assign(settings,{apiKind:'video',videoProvider:'apimart',videoModel:'muse-video-ext',videoGenerateAudio:false});renderDynamicParams();const ui=dynamicParams.querySelector('.muse-controls');const el=ui.querySelector('[aria-label="时长"]');el.value='30';el.dispatchEvent(new Event('change'));renderDynamicParams();return [settings.museDuration,dynamicParams.querySelector('.muse-controls button').getAttribute('aria-pressed')];})()`),['30','false']);
     await win.loadURL(base+'/static/gpt-chat.html');
     await wait(`typeof activeImageModel!=='undefined' && activeImageModel==='gpt-image-2.6-ext'`,'chat load');
     await wait(`Boolean(document.querySelector('#chatExt26Controls [data-param="outputFormat"]'))`,'chat controls');

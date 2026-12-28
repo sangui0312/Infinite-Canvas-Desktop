@@ -57,6 +57,48 @@ class FlashRouteTests(unittest.TestCase):
         self.assertEqual((body['duration'], body['resolution'], body['generate_audio']), (30, '480p', False))
         self.assertEqual((len(body['image_urls']),len(body['video_urls']),len(body['audio_urls'])), (10,5,5))
 
+    def test_muse_limits_and_pending(self):
+        m = self.m
+        with patch.object(m, "output_file_from_url", return_value=__file__), patch.object(m, "probe_local_video_duration_seconds",return_value=120):
+            with patch.object(m.os.path, "getsize", return_value=40*1024**2 + 1):
+                with self.assertRaises(HTTPException) as ctx:
+                    self.run_request(model="muse-video-2-ext",videos=["/output/large.mp4"])
+                self.assertIn("40 MiB",ctx.exception.detail)
+            with patch.object(m.os.path, "getsize", return_value=40*1024**2):
+                body, result = self.run_request(model="muse-video-2-ext", return_task_id=True,
+                                                videos=["https://fixture.invalid/video.mp4"]*5,
+                                                generation_type="edit",aspect_ratio="3:2")
+                self.assertEqual(result["video_task"]["task_id"],"fixture-task")
+                self.assertEqual(len(body[0]["video_urls"]),5)
+            with patch.object(m.os.path, "getsize", return_value=101*1024**2):
+                with self.assertRaises(HTTPException) as ctx:
+                    self.run_request(model="muse-video-ext",images=[dict(url="/output/a.png")]*2)
+                self.assertIn("200 MiB",ctx.exception.detail)
+
+    def test_muse_modes(self):
+        for model in ("muse-video-ext", "muse-video-2-ext"):
+            body = self.run_request(model=model)[0][0]
+            self.assertEqual(body, dict(model=model, prompt="fixture", duration=10, resolution="720p",
+                                        aspect_ratio="auto", generate_audio=True))
+            body = self.run_request(model=model, duration=-1, generation_type="extend",
+                                    videos=["https://fixture.invalid/a.mp4"], generate_audio=False)[0][0]
+            self.assertEqual(body["duration"], "auto")
+            self.assertFalse(body["generate_audio"])
+            self.assertEqual(body["generation_type"], "extend")
+            img = dict(url="https://fixture.invalid/a.png")
+            body = self.run_request(model=model, duration=30, generation_type="first_last",
+                                    images=[img]*20, document_urls=["https://fixture.invalid/test.pdf"])[0][0]
+            self.assertEqual(len(body["image_urls"]),20)
+            self.assertEqual(body["duration"],30)
+            self.assertEqual(len(body["document_urls"]),1)
+            for invalid in [dict(generation_type="edit"),dict(generation_type="reference"),
+                            dict(generation_type="first_last",images=[img]),dict(images=[img]*21),
+                            dict(resolution="480p"),dict(duration=31),dict(aspect_ratio="adaptive"),
+                            dict(generation_type="text_to_video",images=[img])]:
+                with self.assertRaises(HTTPException) as ctx:
+                    self.run_request(model=model, **invalid)
+                self.assertEqual(ctx.exception.status_code,400)
+
     def test_flash26(self):
         for model in ('seedance-2-6-flash', 'doubao-seedance-2-6-flash'):
             body = self.run_request(model=model, duration=30, resolution='1080p', generate_audio=False,

@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='gpt26-ui-',dir=ROOT/'.test-data') as da
     os.environ.update(IC_DESKTOP_DATA_DIR=data,PYTHONDONTWRITEBYTECODE='1',API_PROVIDER_APIMART_KEY='fixture-only')
     sys.dont_write_bytecode=True
     (Path(data)/'data').mkdir()
-    provider=dict(id='apimart',name='APIMART',base_url='https://fixture.invalid',protocol='apimart',image_request_mode='openai',enabled=True,image_models=['gpt-image-2.6-ext','gpt-image-2.5-ext','nano-banana-3-ext'],chat_models=['fixture-chat'],video_models=[])
+    provider=dict(id='apimart',name='APIMART',base_url='https://fixture.invalid',protocol='apimart',image_request_mode='openai',enabled=True,image_models=['gpt-image-2.6-ext','gpt-image-2.5-ext','nano-banana-3-ext'],chat_models=['fixture-chat'],video_models=['muse-video-2-ext','muse-video-ext','seedance-2-6-flash'])
     (Path(data)/'data/api_providers.json').write_text(json.dumps([provider]),encoding='utf-8')
     sys.path.insert(0,os.environ.get('GPT26_UI_BACKEND',str(ROOT/'backend')))
     import main as m
